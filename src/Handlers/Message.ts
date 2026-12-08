@@ -389,6 +389,7 @@ async function sendMd(
   text: string,
   targets: Target[] = [],
   who = "?",
+  no_reply: boolean = false,
 ) {
   const base = {
     link_preview_options: { is_disabled: true },
@@ -401,7 +402,9 @@ async function sendMd(
     api.sendMessage(chatId, body, {
       ...base,
       ...(html ? { parse_mode: "HTML" as const } : {}),
-      ...(t ? { reply_parameters: { chat_id: chatId, message_id: t.id } } : {}),
+      ...(!no_reply && t
+        ? { reply_parameters: { chat_id: chatId, message_id: t.id } }
+        : {}),
     });
 
   const attempt = async (html: boolean) => {
@@ -855,6 +858,7 @@ export class Message {
                   text,
                   targetsFor(target.id),
                   BOT_NAME[me],
+                  true,
                 );
                 return;
               }
