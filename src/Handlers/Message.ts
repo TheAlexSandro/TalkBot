@@ -111,7 +111,12 @@ Remember: reply in ${l.name} only.`;
 };
 
 const nameOf = (r: Role, me: Role) => (r === me ? "You" : `the ${TAG[r]}`);
-const buildScene = (log: Msg[], me: Role, target: Msg, last = 8) => {
+const buildScene = (
+  log: Msg[],
+  me: Role,
+  target: Msg,
+  last = envNum("SCENE_LAST", 6),
+) => {
   const line = (m: Msg) =>
     `${nameOf(m.who, me)}${m.to ? ` (to ${nameOf(m.to, me)})` : ""}: ${m.text}`;
   const aimedAt = target.to
@@ -400,40 +405,86 @@ async function fetchWithRetry(
   }
 }
 
+let llmActive = 0;
+const llmWaiters: (() => void)[] = [];
+
+const acquireLlm = async (signal: AbortSignal) => {
+  while (llmActive >= Math.max(1, envNum("LLM_CONCURRENCY", 1))) {
+    await new Promise<void>((resolve) => {
+      const wake = () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      const onAbort = () => {
+        const i = llmWaiters.indexOf(wake);
+        if (i >= 0) llmWaiters.splice(i, 1);
+        resolve();
+      };
+      llmWaiters.push(wake);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    if (signal.aborted) throw new Error("aborted");
+  }
+  llmActive++;
+};
+
+const releaseLlm = () => {
+  llmActive--;
+  llmWaiters.shift()?.();
+};
+
 async function askOllama(
   messages: { role: string; content: string }[],
   system: string,
   temperature: number,
   signal: AbortSignal,
 ): Promise<string> {
-  const res = await fetchWithRetry(
-    () => ({
-      url: new URL("/api/chat", process.env["OLLAMA_URL"]),
-      init: {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: process.env["OLLAMA_MODEL"],
-          stream: false,
-          think: false,
-          keep_alive: "30m",
-          messages: [{ role: "system", content: system }, ...messages],
-          options: {
-            temperature,
-            top_p: 0.9,
-            top_k: 40,
-            repeat_penalty: 1.08,
-            num_predict: 90,
-            num_ctx: 2048,
-            stop: ["\n\n"],
-          },
-        }),
-      },
-    }),
-    signal,
-  );
-  const json: any = await res.json();
-  return tidy(String(json?.message?.content ?? ""));
+  const tq = Date.now();
+  await acquireLlm(signal);
+  const t0 = Date.now();
+  try {
+    const numThread = envNum("LLM_NUM_THREAD", 0);
+    const res = await fetchWithRetry(
+      () => ({
+        url: new URL("/api/chat", process.env["OLLAMA_URL"]),
+        init: {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: process.env["OLLAMA_MODEL"],
+            stream: false,
+            think: false,
+            keep_alive: "30m",
+            messages: [{ role: "system", content: system }, ...messages],
+            options: {
+              temperature,
+              top_p: 0.9,
+              top_k: 40,
+              repeat_penalty: 1.08,
+              num_predict: envNum("LLM_NUM_PREDICT", 70),
+              num_ctx: 2048,
+              ...(numThread > 0 ? { num_thread: numThread } : {}),
+              stop: ["\n\n"],
+            },
+          }),
+        },
+      }),
+      signal,
+    );
+    const json: any = await res.json();
+
+    const ms = (ns: unknown) => Math.round(Number(ns ?? 0) / 1e6);
+    const genTok = Number(json?.eval_count ?? 0);
+    const genMs = ms(json?.eval_duration);
+    console.log(
+      `[LLM] queue=${t0 - tq}ms wall=${Date.now() - t0}ms | ollama total=${ms(json?.total_duration)}ms load=${ms(json?.load_duration)}ms ` +
+        `prompt=${json?.prompt_eval_count ?? "?"}tok/${ms(json?.prompt_eval_duration)}ms ` +
+        `gen=${genTok}tok/${genMs}ms (${genMs ? ((genTok / genMs) * 1000).toFixed(1) : "?"} tok/s)`,
+    );
+    return tidy(String(json?.message?.content ?? ""));
+  } finally {
+    releaseLlm();
+  }
 }
 
 async function askChat(
@@ -588,7 +639,9 @@ export class Message {
   ): Promise<"ended" | "max" | "failed" | "stopped"> {
     const roles: Role[] = ctx3 ? ["a", "b", "c"] : ["a", "b"];
     const ctxs: Record<Role, Context | null> = { a: ctx1, b: ctx2, c: ctx3 };
-
+    const round = new AbortController();
+    const sig = AbortSignal.any([signal, round.signal]);
+    const halt = () => round.abort();
     const topicMsg = await sendMd(ctx2.api, chatId, topic, [], BOT_NAME.b);
     const topicId = topicMsg.message_id;
     const log: Msg[] = [{ id: topicId, who: "b", text: topic }];
@@ -607,7 +660,6 @@ export class Message {
     const answered = new Set<string>();
     const tasks = new Set<Promise<void>>();
     const locks = new Map<Role, Promise<void>>();
-
     const withLock = (me: Role, fn: () => Promise<void>): Promise<void> => {
       const run = (locks.get(me) ?? Promise.resolve()).then(fn);
       locks.set(
@@ -637,19 +689,20 @@ export class Message {
         .map((id) => ({ id, by: owner.get(id) ?? "?" }));
     };
 
-    const stopped = () => ended || failed || signal.aborted;
+    const stopped = () => ended || failed || sig.aborted;
     const respond = async (me: Role, target: Msg, delay: number) => {
       const key = `${target.id}:${me}`;
       if (answered.has(key)) return;
       answered.add(key);
 
-      await abortableSleep(delay, signal);
+      await abortableSleep(delay, sig);
 
       await withLock(me, async () => {
         if (stopped() || reserved >= maxTurns) return;
         const slot = reserved++;
         const speaker = ctxs[me]!;
         const stop = startTyping(speaker.api, chatId);
+        sig.addEventListener("abort", stop, { once: true });
         const t0 = Date.now();
         try {
           for (let attempt = 1; !stopped(); attempt++) {
@@ -685,17 +738,20 @@ export class Message {
                 lang,
                 allowEnd,
                 slot >= maxTurns - 2,
-                signal,
+                sig,
               );
               if (stopped()) return;
               if (answer === null) {
                 console.error("API terus menolak, ronde dilewati.");
                 failed = true;
+                halt();
                 return;
               }
 
               if (allowEnd && isEnded(answer)) {
                 ended = true;
+                halt();
+                stop();
                 const farewell = answer
                   .replace(/(?:⛔\uFE0F?\s*)?chat ended[.!]*/gi, "")
                   .trim();
@@ -715,7 +771,7 @@ export class Message {
 
               const hold =
                 typingHold(me, answer, slot === 0) - (Date.now() - t0);
-              if (hold > 0) await abortableSleep(hold, signal);
+              if (hold > 0) await abortableSleep(hold, sig);
               if (stopped()) return;
 
               const sent = await sendMd(
@@ -745,7 +801,7 @@ export class Message {
                 `Error ${BOT_NAME[me]} (percobaan ${attempt}), coba lagi ${Math.round(wait / 1000)} detik lagi:`,
                 err,
               );
-              await abortableSleep(wait, signal);
+              await abortableSleep(wait, sig);
             }
           }
         } finally {
