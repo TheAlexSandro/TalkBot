@@ -98,7 +98,7 @@ RULES:
 - 1-2 short sentences, under 25 words.
 ${tone}
 - The chat is shown as lines like "the angry friend (to the dim friend): text". "You" is you. Check carefully who said what and who it was said to. Never claim what someone else said or did as yours (no apologizing or taking credit for other people's words). Never write these labels yourself.
-- NEVER call anyone by a name, letter or label (no "A", "B", "C", no bot names). When you talk ABOUT someone, just say "${l.him}". When you talk TO someone, address them directly.
+- NEVER call anyone by a name, letter or label (no "A", "B", "C", no bot names). Talk TO the person you are replying to, directly, using "${l.you}". Only use "${l.him}" for a third friend who is not part of this exchange. Never call the person you are answering "${l.him}".
 - React to what was ACTUALLY said in the last message. Don't repeat their sentence.
 - No formal tone, lectures, lists, or headings. Don't explain your thinking.
 - Output only the chat message itself, no name or label.
@@ -115,18 +115,25 @@ const buildScene = (
   log: Msg[],
   me: Role,
   target: Msg,
+  lang: string,
   last = envNum("SCENE_LAST", 6),
 ) => {
+  const l = getLangInfo(lang);
   const line = (m: Msg) =>
     `${nameOf(m.who, me)}${m.to ? ` (to ${nameOf(m.to, me)})` : ""}: ${m.text}`;
+  const who = nameOf(target.who, me);
   const aimedAt = target.to
     ? `, which was said to ${nameOf(target.to, me)}`
     : "";
-  return `Chat so far (oldest first):
+  return `<chat>
 ${log.slice(-last).map(line).join("\n")}
+</chat>
 
-Now write your reply to this message from ${nameOf(target.who, me)}${aimedAt}:
-"${target.text}"`;
+Now reply to this message from ${who}${aimedAt}:
+"${target.text}"
+
+You are answering ${who}, so talk TO ${l.him === "him" ? "him" : "that person"} directly and say "${l.you}". Use "${l.him}" only for a third friend who is not part of this exchange.
+Write only your message, with no labels and no names.`;
 };
 
 const isEnded = (t: string) => /\bchat ended\b/i.test(t);
@@ -221,8 +228,37 @@ const similar = (a: string, b: string) => {
   return n / Math.min(A.size, B.size);
 };
 
+const LABEL_WHO = String.raw`(?:you|(?:the\s+)?(?:angry\s+|dim\s+|calm\s+)?friend)`;
+const LABEL_RE = new RegExp(
+  String.raw`^\s*[*_\[]*${LABEL_WHO}(?:\s*,\s*${LABEL_WHO})*\s*(?:\([^)]*\))?[*_\]]*\s*:\s*`,
+  "i",
+);
+const isSelfLabel = (label: string) => /^\s*[*_\[]*you\b/i.test(label);
+
 const tidy = (t: string) => {
-  let s = t.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  const raw = t.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+
+  const lines = raw
+    .split("\n")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const m = line.match(LABEL_RE);
+    if (!m) {
+      kept.push(line);
+      continue;
+    }
+    if (i === 0 && isSelfLabel(m[0])) {
+      kept.push(line.slice(m[0].length));
+      continue;
+    }
+    if (i === 0) return "...";
+    break;
+  }
+
+  let s = kept.join(" ").trim();
   s = s
     .replace(
       /^\[(?:bot\s*)?(?:[abc]|angry friend|dim friend|calm friend)\]\s*:?\s*/i,
@@ -231,22 +267,32 @@ const tidy = (t: string) => {
     .replace(/^(you|kamu|bot [abc]|teman|friend)\s*:\s*/i, "")
     .replace(/^["“]+|["”]+$/g, "")
     .trim();
+  if (!s) return "...";
   if (isEnded(s)) return s.slice(0, 500);
   const parts = s.match(/[^.!?…]+[.!?…]*/g) ?? [s];
   return parts.slice(0, 2).join("").trim().slice(0, 280) || "...";
 };
 
-const scrub = (t: string, lang: string) => {
-  const him = getLangInfo(lang).him;
+const NAME_ROLE: Record<string, Role> = {
+  claude: "a",
+  musang: "b",
+  gajah: "c",
+};
+
+const scrub = (t: string, lang: string, target: Role) => {
+  const li = getLangInfo(lang);
+  const pron = (r?: Role) => (r === target ? li.you : li.him);
   const letters = lang === "en" ? "BC" : "ABC";
   return t
-    .replace(/\b(?:musang|gajah|claude)\b/gi, him)
+    .replace(/\b(musang|gajah|claude)\b/gi, (_, n: string) =>
+      pron(NAME_ROLE[n.toLowerCase()]),
+    )
     .replace(
       new RegExp(
-        `(?<![\\p{L}\\p{N}])(?:[Bb]ot\\s+)?[${letters}](?![\\p{L}\\p{N}'])`,
+        `(?<![\\p{L}\\p{N}])(?:[Bb]ot\\s+)?([${letters}])(?![\\p{L}\\p{N}'])`,
         "gu",
       ),
-      him,
+      (_, L: string) => pron(L.toLowerCase() as Role),
     );
 };
 
@@ -464,7 +510,15 @@ async function askOllama(
               num_predict: envNum("LLM_NUM_PREDICT", 70),
               num_ctx: 2048,
               ...(numThread > 0 ? { num_thread: numThread } : {}),
-              stop: ["\n\n"],
+              stop: [
+                "\n\n",
+                "\nthe angry friend",
+                "\nthe dim friend",
+                "\nthe calm friend",
+                "\nthe friend",
+                "\nYou (",
+                "\nYou:",
+              ],
             },
           }),
         },
@@ -495,6 +549,7 @@ async function askChat(
   allowEnd: boolean,
   urgent: boolean,
   signal: AbortSignal,
+  targetRole: Role,
 ): Promise<string | null> {
   const l = getLangInfo(lang);
   const messages = [{ role: "user", content: scene }];
@@ -506,7 +561,11 @@ async function askChat(
         : system;
     const temp = 0.75 + attempt * 0.12;
 
-    const a = scrub(await askOllama(messages, sys, temp, signal), lang);
+    const a = scrub(
+      await askOllama(messages, sys, temp, signal),
+      lang,
+      targetRole,
+    );
     const bad =
       a === "..." || REFUSAL_RE.test(a) || similar(a, lastFriend) > 0.7;
     if (!bad) return a;
@@ -724,7 +783,7 @@ export class Message {
               const allowEnd = slot >= minTurns;
 
               const answer = await askChat(
-                buildScene(log, me, target),
+                buildScene(log, me, target, lang),
                 target.text,
                 systemFor(
                   slot,
@@ -739,6 +798,7 @@ export class Message {
                 allowEnd,
                 slot >= maxTurns - 2,
                 sig,
+                target.who,
               );
               if (stopped()) return;
               if (answer === null) {

@@ -67,6 +67,7 @@ export const LANGS: Record<
     slang: string;
     swear: string;
     him: string;
+    you: string;
     maxChars: number;
   }
 > = {
@@ -76,6 +77,7 @@ export const LANGS: Record<
     slang: `gue/lo, "sih", "dong", "wkwk"`,
     swear: `anjir, anjing, goblok, tai`,
     him: "dia",
+    you: "kamu",
     maxChars: 160,
   },
   en: {
@@ -84,6 +86,7 @@ export const LANGS: Record<
     slang: `"lol", "tbh", "gonna", "kinda"`,
     swear: `damn, hell, dumbass, shit`,
     him: "him",
+    you: "you",
     maxChars: 160,
   },
   jv: {
@@ -92,6 +95,7 @@ export const LANGS: Record<
     slang: `casual ngoko: "iyo", "lho", "kok", "wkwk"`,
     swear: `asu, goblok, jancok`,
     him: "dheweke",
+    you: "koe",
     maxChars: 160,
   },
 };
@@ -103,8 +107,8 @@ export const PERSONAS = {
 };
 
 export const TAG = {
-  a: "the angry friend",
-  b: "the dim friend",
+  a: "angry friend",
+  b: "dim friend",
   c: "calm friend",
 } as const;
 
