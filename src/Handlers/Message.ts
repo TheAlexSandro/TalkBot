@@ -1,6 +1,16 @@
 import type { Api, Context } from "grammy";
+import { randomUUID } from "node:crypto";
 
 type Turn = { who: 0 | 1; text: string };
+
+class HttpError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 const envNum = (key: string, def: number) => {
   const raw = process.env[key];
@@ -81,8 +91,8 @@ const systemFor = (turn: number, lang: string, topic: string) => {
   const move = MOVES[Math.floor(Math.random() * MOVES.length)]!;
   const persona =
     turn % 2 === 0
-      ? "Bot A, a sharp skeptic who challenges every claim and never accepts the first answer"
-      : "Bot B, a sarcastic, witty friend who jokes bluntly and uses absurd analogies";
+      ? "Bot A, a sharp and skeptic guy who challenges every claim and never accepts the first answer"
+      : "Bot B, a sarcastic guy, witty friend who jokes bluntly and uses absurd analogies";
   return `You are ${persona}. Main topic of this chat: "${topic}". ${rules(lang)}\nThis turn: ${move}`;
 };
 
@@ -230,22 +240,50 @@ function startTyping(api: Api, chatId: number): () => void {
   };
 }
 
+async function fetchWithRetry(
+  build: (attempt: number) => { url: URL; init: RequestInit },
+  signal: AbortSignal,
+  tries = 4,
+): Promise<Response> {
+  for (let n = 1; ; n++) {
+    try {
+      const { url, init } = build(n);
+      const res = await fetch(url, {
+        ...init,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
+      });
+      if (res.ok) return res;
+      const body = (await res.text().catch(() => "")).slice(0, 200);
+      throw new HttpError(res.status, `API error ${res.status}: ${body}`);
+    } catch (e) {
+      const retryable =
+        !(e instanceof HttpError) || e.status >= 500 || e.status === 429;
+      if (!retryable || n >= tries || signal.aborted) throw e;
+      const wait = Math.min(10000, 1500 * 2 ** (n - 1)) + Math.random() * 500;
+      console.warn(
+        `Retry ${n}/${tries - 1} dalam ${Math.round(wait)}ms:`,
+        (e as Error).message,
+      );
+      await abortableSleep(wait, signal);
+    }
+  }
+}
+
 async function askAI(
   prompt: string,
   system: string,
   lang: string,
   raw = false,
   allowEnd = false,
-  sessionKey = "",
+  _sessionKey = "",
   urgent = false,
+  signal: AbortSignal = new AbortController().signal,
 ): Promise<string> {
   const l = getLangInfo(lang);
-  const url = new URL(String(process.env["API_URL"]));
 
-  const body = raw
-    ? `${system}\n\nAnswer this: ${prompt}`
+  const user = raw
+    ? prompt
     : [
-        system,
         `Chat so far (most recent last):\n${prompt}`,
         `Write your next message as "You", in ${l.name}. First react directly to the Friend's last message, then add your own angle. Short casual chat style.`,
         allowEnd ? endRule(l.name, urgent) : "",
@@ -253,36 +291,39 @@ async function askAI(
         .filter(Boolean)
         .join("\n\n");
 
-  url.searchParams.set("prompt", body);
-  url.searchParams.set("apikey", String(process.env["API_KEY"]));
-  url.searchParams.set(
-    "session_id",
-    `${process.env["SESSION_ID"]}${sessionKey ? `-${sessionKey}` : ""}`,
+  const res = await fetchWithRetry(
+    () => ({
+      url: new URL(
+        "/api/chat",
+        process.env["OLLAMA_URL"],
+      ),
+      init: {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: process.env["OLLAMA_MODEL"],
+          stream: false,
+          keep_alive: "30m",
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+          options: {
+            temperature: raw ? 0.2 : 0.9,
+            top_p: 0.9,
+            repeat_penalty: 1.15,
+            num_predict: 120,
+            num_ctx: 2048,
+          },
+        }),
+      },
+    }),
+    signal,
   );
-  //url.searchParams.set("system", system);
-  //url.searchParams.set("temperature", raw ? "0.2" : "0.7");
-
-  const res = await fetch(url, { method: "GET" });
-  if (!res.ok) throw new Error(`API error ${res.status}`);
 
   const json: any = await res.json();
-  let text: any = json?.data ?? json;
-  if (typeof text !== "string") {
-    text = text?.result
-      ? (text?.result?.response ??
-        text?.result?.result ??
-        json?.result ??
-        json?.response ??
-        "")
-      : (text?.response ??
-        text?.result ??
-        json?.result ??
-        json?.response ??
-        "");
-  }
-
   const clean =
-    String(text)
+    String(json?.message?.content ?? "")
       .replace(/<think>[\s\S]*?<\/think>/gi, "")
       .trim() || "...";
   return clean.slice(0, 500);
@@ -307,6 +348,7 @@ async function askChat(
       withEnd,
       sessionKey,
       urgent,
+      signal,
     );
     if (!REFUSAL_RE.test(a)) return a;
     console.warn(`Refusal dari API (percobaan ${attempt + 1}):`, a);
@@ -318,6 +360,7 @@ async function askChat(
 export class Message {
   private static active = new Map<number, AbortController>();
   private static langs = new Map<number, string>();
+  private static sessions = new Map<number, string>();
 
   private ctx1: Context | null;
   private ctx2: Context | null;
@@ -342,6 +385,7 @@ export class Message {
     if (!ac) return false;
     ac.abort();
     Message.active.delete(chatId);
+    Message.sessions.delete(chatId); // sesi dihapus
     return true;
   }
 
@@ -358,6 +402,9 @@ export class Message {
     const custom = String(ctx1.match ?? "").trim();
     const ac = new AbortController();
     Message.active.set(chatId, ac);
+
+    const session = randomUUID().slice(0, 8);
+    Message.sessions.set(chatId, session);
 
     try {
       const used = new Set<string>();
@@ -376,6 +423,7 @@ export class Message {
             chatId,
             topic,
             ac.signal,
+            session,
           );
           pending = null;
           failStreak = 0;
@@ -395,7 +443,10 @@ export class Message {
         }
       }
     } finally {
-      if (Message.active.get(chatId) === ac) Message.active.delete(chatId);
+      if (Message.active.get(chatId) === ac) {
+        Message.active.delete(chatId);
+        Message.sessions.delete(chatId);
+      }
     }
   }
 
@@ -405,6 +456,7 @@ export class Message {
     chatId: number,
     topic: string,
     signal: AbortSignal,
+    session: string,
   ): Promise<"ended" | "max" | "failed" | "stopped"> {
     const topicMsg = await sendMd(ctx2.api, chatId, topic);
     const history: Turn[] = [{ who: 1, text: topic }];
@@ -428,7 +480,7 @@ export class Message {
       const stopTyping = startTyping(speaker.api, chatId);
       try {
         const me: 0 | 1 = i % 2 === 0 ? 0 : 1;
-        const sessionKey = `${chatId}-${i % 2 === 0 ? "a" : "b"}`;
+        const sessionKey = `${session}-${i % 2 === 0 ? "a" : "b"}`;
         const answer = await askChat(
           transcript(history, me),
           system,
