@@ -336,6 +336,7 @@ async function askOllama(
         body: JSON.stringify({
           model: process.env["OLLAMA_MODEL"],
           stream: false,
+          think: false,
           keep_alive: "30m",
           messages: [{ role: "system", content: system }, ...messages],
           options: {
