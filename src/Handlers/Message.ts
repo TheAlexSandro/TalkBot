@@ -943,6 +943,7 @@ export class Message {
       `${line}\n\n${END_TOKEN}`,
       targetsFor(tail),
       BOT_NAME[lastRole],
+      true,
     );
     return "max";
   }
