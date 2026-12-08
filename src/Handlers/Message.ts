@@ -11,7 +11,8 @@ import {
   LANGS,
 } from "../Data/data.js";
 
-type Turn = { who: 0 | 1; text: string };
+type Role = "a" | "b" | "c";
+type Turn = { who: Role; text: string };
 
 class HttpError extends Error {
   constructor(
@@ -38,23 +39,40 @@ const pickTopic = (used: Set<string>) => {
 };
 const moodIdx = (turn: number) => (turn < 2 ? 0 : turn < 5 ? 1 : 2);
 
-const systemFor = (turn: number, lang: string, topic: string) => {
+const systemFor = (
+  turn: number,
+  role: Role,
+  roles: Role[],
+  lang: string,
+  topic: string,
+) => {
   const l = getLangInfo(lang);
-  const role = turn % 2 === 0 ? "a" : "b";
+  const others = roles
+    .filter((r) => r !== role)
+    .map((r) => r.toUpperCase())
+    .join(" and ");
   const mood =
     role === "a" ? `Your mood right now: ${MOOD[moodIdx(turn)]}.\n` : "";
+  const peace =
+    roles.includes("c") && role !== "c"
+      ? `\nC is the peacemaker of the group and keeps trying to calm everyone down. ${role === "a" ? "You can snap at C or grudgingly listen." : "You like C."}`
+      : "";
+  const tone =
+    role === "c"
+      ? `- Stay calm, warm and kind. No swearing, no insults. Sound like a chill friend who just wants everyone to get along.`
+      : `- Swearing (${l.swear}), flirting, teasing, getting annoyed or angry are all allowed. Show emotions the way real people text.
+- Aim swearing at the idea or the situation. No slurs about race, religion, family or body, and no threats.`;
 
   return `${PERSONAS[role]}
-You and a friend are chatting on WhatsApp about: "${topic}" (the topic may be written in another language; discuss it in ${l.name}).
+You are in a WhatsApp group chat with ${others}, talking about: "${topic}" (the topic may be written in another language; discuss it in ${l.name}).${peace}
 ${mood}
 RULES:
 - Write ONLY in ${l.name}, even if earlier messages are in another language.
 - Casual WhatsApp style: ${l.slang}.
 - 1-2 short sentences, under 25 words.
-- Swearing (${l.swear}), flirting, teasing, getting annoyed or angry are all allowed. Show emotions the way real people text.
-- Aim swearing at the idea or the situation. No slurs about race, religion, family or body, and no threats.
-- You can see the chat so far. "You" = your own earlier messages, "Friend" = the other person. Never confuse who said what.
-- React to what the Friend ACTUALLY said in their last message. Don't repeat their sentence.
+${tone}
+- Messages from others appear as "[A] text", "[B] text" or "[C] text". "You" = your own earlier messages. Never confuse who said what, and never write the [X] label yourself.
+- React to what was ACTUALLY said in the last message. Don't repeat their sentence.
 - No formal tone, lectures, lists, or headings. Don't explain your thinking.
 - Output only the chat message itself, no name or label.
 
@@ -65,10 +83,10 @@ This turn: ${pick(MOVES[role])}
 Remember: reply in ${l.name} only.`;
 };
 
-const toMessages = (history: Turn[], me: 0 | 1, last = 6) => {
+const toMessages = (history: Turn[], me: Role, last = 8) => {
   const msgs = history.slice(-last).map((h) => ({
     role: h.who === me ? "assistant" : "user",
-    content: h.text,
+    content: h.who === me ? h.text : `[${h.who.toUpperCase()}] ${h.text}`,
   }));
   if (msgs[0]?.role === "assistant") {
     msgs.unshift({ role: "user", content: "(mulai ngobrol)" });
@@ -171,7 +189,8 @@ const similar = (a: string, b: string) => {
 const tidy = (t: string) => {
   let s = t.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   s = s
-    .replace(/^(you|kamu|bot [ab]|teman|friend)\s*:\s*/i, "")
+    .replace(/^\[(?:bot\s*)?[abc]\]\s*:?\s*/i, "")
+    .replace(/^(you|kamu|bot [abc]|teman|friend)\s*:\s*/i, "")
     .replace(/^["“]+|["”]+$/g, "")
     .trim();
   if (isEnded(s)) return s.slice(0, 500);
@@ -237,6 +256,7 @@ async function sendMd(
       link_preview_options: {
         is_disabled: true,
       },
+      disable_notification: true,
     });
   } catch {
     return await api.sendMessage(chatId, text, { reply_parameters });
@@ -310,7 +330,7 @@ async function askOllama(
 
 async function askChat(
   history: Turn[],
-  me: 0 | 1,
+  me: Role,
   system: string,
   lang: string,
   allowEnd: boolean,
@@ -346,10 +366,16 @@ export class Message {
 
   private ctx1: Context | null;
   private ctx2: Context | null;
+  private ctx3: Context | null;
 
-  constructor(ctx1: Context | null, ctx2: Context | null) {
+  constructor(
+    ctx1: Context | null,
+    ctx2: Context | null,
+    ctx3: Context | null = null,
+  ) {
     this.ctx1 = ctx1;
     this.ctx2 = ctx2;
+    this.ctx3 = ctx3;
   }
 
   public static getLang(chatId: number): string {
@@ -386,7 +412,7 @@ export class Message {
   }
 
   public async handle() {
-    const { ctx1, ctx2 } = this;
+    const { ctx1, ctx2, ctx3 } = this;
     if (!ctx1 || !ctx2 || !ctx1.chat || !ctx1.message) return;
 
     const chatId = ctx1.chat.id;
@@ -415,6 +441,7 @@ export class Message {
           const result = await this.runRound(
             ctx1,
             ctx2,
+            ctx3,
             chatId,
             topic,
             ac.signal,
@@ -447,12 +474,16 @@ export class Message {
   private async runRound(
     ctx1: Context,
     ctx2: Context,
+    ctx3: Context | null,
     chatId: number,
     topic: string,
     signal: AbortSignal,
   ): Promise<"ended" | "max" | "failed" | "stopped"> {
+    const roles: Role[] = ctx3 ? ["a", "b", "c"] : ["a", "b"];
+    const ctxs: Record<Role, Context | null> = { a: ctx1, b: ctx2, c: ctx3 };
+
     const topicMsg = await sendMd(ctx2.api, chatId, topic);
-    const history: Turn[] = [{ who: 1, text: topic }];
+    const history: Turn[] = [{ who: "b", text: topic }];
     let replyTo = topicMsg.message_id;
     const maxTurns = envNum("MAX_TURNS", 10);
     const minTurns = envNum("MIN_TURNS_BEFORE_END", 4);
@@ -461,7 +492,8 @@ export class Message {
     let prevLang = Message.getLang(chatId);
 
     for (let i = 0; i < maxTurns && !signal.aborted; i++) {
-      const speaker = i % 2 === 0 ? ctx1 : ctx2;
+      const me = roles[i % roles.length]!;
+      const speaker = ctxs[me]!;
 
       await abortableSleep(randomDelay(), signal);
       if (signal.aborted) break;
@@ -472,13 +504,12 @@ export class Message {
         prevLang = lang;
         console.log(`Bahasa berganti ke ${lang}, riwayat direset`);
       }
-      const system = systemFor(i, lang, topic);
+      const system = systemFor(i, me, roles, lang, topic);
       const allowEnd = i >= minTurns;
       const urgent = i >= maxTurns - 2;
 
       const stopTyping = startTyping(speaker.api, chatId);
       try {
-        const me: 0 | 1 = i % 2 === 0 ? 0 : 1;
         const answer = await askChat(
           history,
           me,

@@ -7,6 +7,7 @@ import { LANGS } from "./Data/data.js";
 
 const bot1 = new Bot(String(process.env["BOT_1"]));
 const bot2 = new Bot(String(process.env["BOT_2"]));
+const bot3 = new Bot(String(process.env["BOT_3"]));
 const app = express();
 
 const ADMINS = new Set(
@@ -31,25 +32,29 @@ bot2.use(async (ctx, next) => {
   if (isAdmin(ctx)) return next();
 });
 
+bot3.use(async (ctx, next) => {
+  if (isAdmin(ctx)) return next();
+});
+
 const pending = new Map<
   string,
-  { ctx1: Context | null; ctx2: Context | null }
+  { ctx1: Context | null; ctx2: Context | null; ctx3: Context | null }
 >();
 
-function register(slot: "ctx1" | "ctx2", ctx: Context) {
+function register(slot: "ctx1" | "ctx2" | "ctx3", ctx: Context) {
   try {
     ctx.deleteMessage();
   } catch {}
   if (!ctx.chat || !ctx.message) return;
   const key = `${ctx.chat.id}:${ctx.message.message_id}`;
 
-  const entry = pending.get(key) ?? { ctx1: null, ctx2: null };
+  const entry = pending.get(key) ?? { ctx1: null, ctx2: null, ctx3: null };
   entry[slot] = ctx;
   pending.set(key, entry);
 
-  if (entry.ctx1 && entry.ctx2) {
+  if (entry.ctx1 && entry.ctx2 && (!bot3 || entry.ctx3)) {
     pending.delete(key);
-    new Message(entry.ctx1, entry.ctx2).handle();
+    new Message(entry.ctx1, entry.ctx2, entry.ctx3).handle();
   } else {
     setTimeout(() => pending.delete(key), 10_000);
   }
@@ -57,6 +62,7 @@ function register(slot: "ctx1" | "ctx2", ctx: Context) {
 
 bot1.command("chat", (ctx) => register("ctx1", ctx));
 bot2.command("chat", (ctx) => register("ctx2", ctx));
+bot3.command("chat", (ctx) => register("ctx3", ctx));
 
 bot1.command("sloop", async (ctx) => {
   const ok = Message.stop(ctx.chat.id);
@@ -98,9 +104,11 @@ bot1.command("slang", async (ctx) => {
 
 bot1.catch((e) => console.error("bot1:", e));
 bot2.catch((e) => console.error("bot2:", e));
+bot3.catch((e) => console.error("bot3:", e));
 
 bot1.start();
 bot2.start();
+bot3.start();
 
 app.get("/", (_req, res) => res.send("OK"));
 app.listen(3000, () => {
