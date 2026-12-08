@@ -39,18 +39,6 @@ export const LANGS: Record<
     slang: `casual Javanese ngoko (e.g. "iyo", "lho", "kok", "wkwk")`,
     maxChars: 160,
   },
-  ja: {
-    name: "Japanese",
-    label: "日本語",
-    slang: `casual Japanese like chatting with a close friend (plain form, no keigo, "w" is fine)`,
-    maxChars: 80,
-  },
-  es: {
-    name: "Spanish",
-    label: "Español",
-    slang: `casual Spanish slang ("jaja", "oye", "tío" are fine)`,
-    maxChars: 160,
-  },
 };
 
 const getLangInfo = (lang: string) => LANGS[lang] ?? LANGS["id"]!;
@@ -502,6 +490,7 @@ export class Message {
     const minTurns = envNum("MIN_TURNS_BEFORE_END", 4);
 
     let errors = 0;
+    let prevLang = Message.getLang(chatId);
 
     for (let i = 0; i < maxTurns && !signal.aborted; i++) {
       const speaker = i % 2 === 0 ? ctx1 : ctx2;
@@ -510,6 +499,11 @@ export class Message {
       if (signal.aborted) break;
 
       const lang = Message.getLang(chatId);
+      if (lang !== prevLang) {
+        history.splice(0, Math.max(0, history.length - 1));
+        prevLang = lang;
+        console.log(`Bahasa berganti ke ${lang}, riwayat direset`);
+      }
       const system = systemFor(i, lang, topic);
       const allowEnd = i >= minTurns;
       const urgent = i >= maxTurns - 2;
