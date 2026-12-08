@@ -580,7 +580,7 @@ async function askChat(
       allowEnd && offerEnd && attempt < 2
         ? `${system}\n\n${endRule(l.name, urgent)}`
         : system;
-    const temp = 0.75 + attempt * 0.12;
+    const temp = envNum("LLM_TEMP", 0.3) + attempt * 0.12;
 
     let a = scrub(
       await askOllama(messages, sys, temp, signal, onStart),
