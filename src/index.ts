@@ -50,7 +50,7 @@ function register(slot: "ctx1" | "ctx2" | "ctx3", ctx: Context) {
   entry[slot] = ctx;
   pending.set(key, entry);
 
-  if (entry.ctx1 && entry.ctx2 && (!bot3 || entry.ctx3)) {
+  if (entry.ctx1 && entry.ctx2 && entry.ctx3) {
     pending.delete(key);
     new Message(entry.ctx1, entry.ctx2, entry.ctx3).handle();
   } else {
@@ -91,13 +91,72 @@ bot1.command("slang", async (ctx) => {
 
   if (!Message.setLang(ctx.chat.id, code)) {
     await ctx.reply(
-      `Kode bahasa "${code}" tidak dikenal. Ketik /lang untuk melihat daftar.`,
+      `Kode bahasa "${code}" tidak dikenal. Ketik /slang untuk melihat daftar.`,
     );
     return;
   }
   await ctx.reply(`Bahasa diganti ke <b>${LANGS[code]!.label}</b>.`, {
     parse_mode: "HTML",
   });
+});
+
+const allBots = [
+  { name: "claude", bot: bot1 },
+  { name: "musang", bot: bot2 },
+  { name: "gajah", bot: bot3 },
+];
+
+bot1.command("cek", async (ctx) => {
+  const chatId = ctx.chat.id;
+  const cmdId = ctx.message!.message_id;
+  const lines: string[] = [];
+
+  for (const { name, bot } of allBots) {
+    try {
+      const me = await bot.api.getMe();
+      const m = await bot.api.getChatMember(chatId, me.id);
+      lines.push(
+        `${name} (@${me.username}): baca semua pesan = ${me.can_read_all_group_messages ? "YA" : "TIDAK (privacy mode ON)"}, status = ${m.status}`,
+      );
+    } catch (e) {
+      lines.push(`${name}: gagal cek setting (${(e as Error).message})`);
+    }
+  }
+
+  let probeId = 0;
+  try {
+    const probe = await bot1.api.sendMessage(
+      chatId,
+      "tes reply (pesan dari claude)",
+    );
+    probeId = probe.message_id;
+  } catch (e) {
+    lines.push(`claude gagal kirim pesan tes: ${(e as Error).message}`);
+  }
+
+  for (const { name, bot } of allBots) {
+    const tests: [string, number][] = [["pesan manusia", cmdId]];
+    if (probeId && name !== "claude") tests.push(["pesan claude", probeId]);
+    for (const [label, id] of tests) {
+      try {
+        await bot.api.sendMessage(
+          chatId,
+          `tes reply dari ${name} ke ${label}`,
+          {
+            reply_parameters: { message_id: id },
+            disable_notification: true,
+          },
+        );
+        lines.push(`reply ${name} -> ${label}: OK`);
+      } catch (e) {
+        lines.push(
+          `reply ${name} -> ${label}: GAGAL (${(e as Error).message})`,
+        );
+      }
+    }
+  }
+
+  await ctx.reply(lines.join("\n"));
 });
 
 bot1.catch((e) => console.error("bot1:", e));

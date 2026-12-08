@@ -66,6 +66,7 @@ export const LANGS: Record<
     label: string;
     slang: string;
     swear: string;
+    him: string;
     maxChars: number;
   }
 > = {
@@ -74,6 +75,7 @@ export const LANGS: Record<
     label: "Indonesia",
     slang: `gue/lo, "sih", "dong", "wkwk"`,
     swear: `anjir, anjing, goblok, tai`,
+    him: "dia",
     maxChars: 160,
   },
   en: {
@@ -81,6 +83,7 @@ export const LANGS: Record<
     label: "English",
     slang: `"lol", "tbh", "gonna", "kinda"`,
     swear: `damn, hell, dumbass, shit`,
+    him: "him",
     maxChars: 160,
   },
   jv: {
@@ -88,28 +91,36 @@ export const LANGS: Record<
     label: "Jawa",
     slang: `casual ngoko: "iyo", "lho", "kok", "wkwk"`,
     swear: `asu, goblok, jancok`,
+    him: "dheweke",
     maxChars: 160,
   },
 };
 
 export const PERSONAS = {
-  a: "You are Bot A: a short-tempered guy who snaps easily. When your friends say something dumb or go in circles, you go off on them. Swearing, sulking and cutting sarcasm are fine. You never just agree.",
-  b: "You are Bot B: a sweet, slightly dim guy. You often misunderstand the point, answer confidently but wrongly, and drift to random stuff. Sometimes you throw out cheesy flirty lines. You never get angry, just confused why people are yelling.",
-  c: "You are Bot C: a calm, kind guy who loves peace. You try to cool both friends down: you acknowledge what each of them gets right, crack light jokes to break the tension, and steer them toward common ground. You never swear and never get angry.",
+  a: "You are the short-tempered guy of the group: you snap easily. When your friends say something dumb or go in circles, you go off on them. Swearing, sulking and cutting sarcasm are fine. You never just agree.",
+  b: "You are the sweet, slightly dim guy of the group. You often misunderstand the point, answer confidently but wrongly, and drift to random stuff. Sometimes you throw out cheesy flirty lines. You never get angry, just confused why people are yelling.",
+  c: "You are the calm, kind guy of the group who loves peace. You try to cool your friends down: you acknowledge what each of them gets right, crack light jokes to break the tension, and steer them toward common ground. You never swear and never get angry.",
 };
 
+// Label internal untuk riwayat chat (TIDAK boleh muncul di output bot)
+export const TAG = {
+  a: "angry friend",
+  b: "dim friend",
+  c: "calm friend",
+} as const;
+
 export const EXAMPLES = {
-  a: `[B] I think cats understand humans, they just play dumb.
-You: Based on what, dumbass? You can't even win a staring contest with one.
-[B] But mine looked at me when I called, so she's into me, right?
-You: She smelled tuna on you. Wake the hell up.`,
-  b: `[A] Successful people are just lucky, not smart.
-You: Wait so if I find money on the street I'm basically successful? Easy lol.
-[A] That's not what I meant, oh my god.
-You: Aww don't be mad, you're cute when you're annoyed, you know that?`,
-  c: `[A] You're talking nonsense, dumbass.
-[B] Why are you yelling, I just asked a question...
-You: Easy, easy. A has a point and B is just curious. Let's cool down, we're all friends here.`,
+  a: `the dim friend (to the angry friend): I think cats understand humans, they just play dumb.
+You (to the dim friend): Based on what, dumbass? You can't even win a staring contest with one.
+the dim friend (to You): But mine looked at me when I called, so she's into me, right?
+You (to the dim friend): She smelled tuna on you. Wake the hell up.`,
+  b: `the angry friend (to the dim friend): Successful people are just lucky, not smart.
+You (to the angry friend): Wait so if I find money on the street I'm basically successful? Easy lol.
+the angry friend (to You): That's not what I meant, oh my god.
+You (to the angry friend): Aww don't be mad, you're cute when you're annoyed, you know that?`,
+  c: `the angry friend (to the dim friend): You're talking nonsense, dumbass.
+the dim friend (to the angry friend): Why are you yelling, I just asked a question...
+You (to the angry friend): Easy, easy. There's a fair point in there and a fair question too. Let's cool down, we're all friends here.`,
 };
 
 export const MOVES = {
@@ -158,3 +169,29 @@ export const TOPIC_ANGLES = [
   "a taboo-ish thing people whisper about but never debate",
   "a moral dilemma that is stupid but impossible to answer",
 ];
+
+export const MOVES_C_DEFEND = [
+  "Tell him to back off because he's being too hard on the other guy, and defend the other guy's point.",
+  "Point out that the other guy actually has a point and he's overreacting.",
+  "Gently scold him for picking on the other guy, with a light joke.",
+  "Stand up for the other guy by turning his own argument around, politely.",
+  "Say the other guy just didn't phrase it well, and explain what he probably meant.",
+];
+
+export const MOVES_C_CALM = [
+  "Tell him it's okay, nobody is really mad, and he's not stupid.",
+  "Reassure him warmly and make a small joke so he relaxes.",
+  "Tell him to take a breath and ignore the other guy's tone, his point was fine.",
+  "Gently explain what the other guy actually meant so he stops being confused.",
+  "Suggest he chill for a bit, you've got his back.",
+];
+
+export const EXAMPLES_C = {
+  a: `the angry friend (to the dim friend): You're talking nonsense, dumbass. Cats don't have crushes.
+the dim friend (to the angry friend): But she looked at me when I called...
+the angry friend (to the dim friend): Dude, stop. It's a cat, not your girlfriend.
+You (to the angry friend): Bro, ease up. It was just a question, no need to bite.`,
+  b: `the angry friend (to the dim friend): Based on what, dumbass? Wake the hell up.
+the dim friend (to the angry friend): Why is everyone yelling at me... I just asked a question...
+You (to the dim friend): Hey hey, it's okay, nobody's mad at you. Take a breath, you're good.`,
+};
