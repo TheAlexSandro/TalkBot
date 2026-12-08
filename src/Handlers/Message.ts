@@ -13,9 +13,10 @@ import {
   MOVES_C_CALM,
   EXAMPLES_C,
   TAG,
+  BYE_LINES,
 } from "../Data/data.js";
 
-type Role = "a" | "b" | "c";
+export type Role = "a" | "b" | "c";
 type Msg = {
   id: number;
   who: Role;
@@ -137,10 +138,21 @@ Write only your message, with no labels and no names.`;
 };
 
 const isEnded = (t: string) => /\bchat ended\b/i.test(t);
+const stripEnd = (s: string) =>
+  s.replace(/(?:⛔\uFE0F?\s*)?chat ended[.!]*/gi, "").trim();
+
+const BYE_RE: Record<string, RegExp> = {
+  id: /(dadah|bye|sampai (jumpa|ketemu)|sampe (jumpa|ketemu|besok|nanti)|cabut|pamit|duluan|udahan|udah dulu|sudah dulu|dulu ya|nanti lagi|ntar lagi|besok lagi|lanjut (besok|nanti)|selamat (tinggal|malam|tidur)|gue out|gtg|ttyl|see (you|ya)|jumpa lagi|tidur dulu)/i,
+  en: /(bye|goodbye|see (you|ya)|gotta (go|run)|gtg|ttyl|catch you|i'?m (out|off|leaving)|heading out|take care|good ?night|peace out|talk (to you )?(later|soon|tomorrow)|call it here)/i,
+  jv: /(dadah|bye|pamit|sugeng|wis (ya|ah)|bali sik|sik ya|ketemu maneh|sesuk maneh|mengko maneh|turu sik)/i,
+};
+
+const isFarewell = (text: string, lang: string) =>
+  !!text && !/[?？]/.test(text) && (BYE_RE[lang] ?? BYE_RE["id"]!).test(text);
 const endRule = (langName: string, urgent = false) =>
   urgent
-    ? `This conversation is wrapping up now. Reply with a very short casual goodbye in ${langName}, followed by the exact words "${END_TOKEN}" at the end.`
-    : `If the conversation has run its course (topic exhausted, going in circles, or someone said goodbye), reply with a very short casual goodbye in ${langName}, followed by the exact words "${END_TOKEN}" at the end. Otherwise keep chatting normally.`;
+    ? `You are leaving the chat now. Write ONE short casual goodbye in ${langName} (say bye / see you / that you're heading out; a statement, NOT a question), then add the exact words "${END_TOKEN}" at the very end.`
+    : `Only if YOU genuinely want to leave now (you're tired, bored, or the talk has run its course), write ONE short casual goodbye in ${langName} (a statement, NOT a question), then add the exact words "${END_TOKEN}" at the very end. If you still want to talk, just reply normally and NEVER write "${END_TOKEN}".`;
 
 const abortableSleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -553,21 +565,28 @@ async function askChat(
 ): Promise<string | null> {
   const l = getLangInfo(lang);
   const messages = [{ role: "user", content: scene }];
+  const offerEnd = urgent || Math.random() < envNum("END_PROB", 0.3);
 
   for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
     const sys =
-      allowEnd && attempt < 2
+      allowEnd && offerEnd && attempt < 2
         ? `${system}\n\n${endRule(l.name, urgent)}`
         : system;
     const temp = 0.75 + attempt * 0.12;
 
-    const a = scrub(
+    let a = scrub(
       await askOllama(messages, sys, temp, signal),
       lang,
       targetRole,
     );
+
+    if (isEnded(a)) {
+      const rest = stripEnd(a);
+      a = allowEnd && isFarewell(rest, lang) ? a : rest;
+    }
+
     const bad =
-      a === "..." || REFUSAL_RE.test(a) || similar(a, lastFriend) > 0.7;
+      !a || a === "..." || REFUSAL_RE.test(a) || similar(a, lastFriend) > 0.7;
     if (!bad) return a;
 
     console.warn(`Balasan ditolak (percobaan ${attempt + 1}):`, a);
@@ -812,9 +831,7 @@ export class Message {
                 ended = true;
                 halt();
                 stop();
-                const farewell = answer
-                  .replace(/(?:⛔\uFE0F?\s*)?chat ended[.!]*/gi, "")
-                  .trim();
+                const farewell = stripEnd(answer);
                 const text =
                   farewell && !REFUSAL_RE.test(farewell)
                     ? `${farewell}\n\n${END_TOKEN}`
@@ -899,7 +916,17 @@ export class Message {
     if (signal.aborted) return "stopped";
     if (failed) return "failed";
     if (ended) return "ended";
-    await sendMd(ctx1.api, chatId, END_TOKEN, targetsFor(tail), BOT_NAME.a);
+
+    const lastRole: Role = log[log.length - 1]?.who ?? "a";
+    const lang = Message.getLang(chatId);
+    const line = pick((BYE_LINES[lang] ?? BYE_LINES["id"]!)[lastRole]);
+    await sendMd(
+      (ctxs[lastRole] ?? ctx1).api,
+      chatId,
+      `${line}\n\n${END_TOKEN}`,
+      targetsFor(tail),
+      BOT_NAME[lastRole],
+    );
     return "max";
   }
 }

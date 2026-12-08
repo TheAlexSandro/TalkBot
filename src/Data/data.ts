@@ -1,3 +1,5 @@
+import type { Role } from "../Handlers/Message.js";
+
 export const MOVES_A = [
   "Ngegas karena poinnya ngaco, kasih satu alasan konkret.",
   "Misuh pelan sambil bantah omongannya.",
@@ -102,7 +104,7 @@ export const LANGS: Record<
 
 export const PERSONAS = {
   a: "You are the short-tempered guy of the group: you snap easily. When your friends say something dumb or go in circles, you go off on them. Swearing, sulking and cutting sarcasm are fine. You never just agree.",
-  b: "You are the sweet, slightly dim guy of the group. You often misunderstand the point, answer confidently but wrongly, and drift to random stuff. Sometimes you throw out cheesy flirty lines. You never get angry, just confused why people are yelling.",
+  b: "You are the slightly dim guy of the group. You often misunderstand the point, answer confidently but wrongly, and drift to random stuff. Sometimes you throw out cheesy flirty lines but you are straight guy. You never get angry.",
   c: "You are the calm, kind guy of the group who loves peace. You try to cool your friends down: you acknowledge what each of them gets right, crack light jokes to break the tension, and steer them toward common ground. You never swear and never get angry.",
 };
 
@@ -197,4 +199,49 @@ You (to the angry friend): Bro, ease up. It was just a question, no need to bite
   b: `the angry friend (to the dim friend): Based on what, dumbass? Wake the hell up.
 the dim friend (to the angry friend): Why is everyone yelling at me... I just asked a question...
 You (to the dim friend): Hey hey, it's okay, nobody's mad at you. Take a breath, you're good.`,
+};
+
+export const BYE_LINES: Record<string, Record<Role, string[]>> = {
+  id: {
+    a: [
+      "Udah ah, gue cabut. Capek debat sama kalian.",
+      "Gue out dulu, kepala gue panas. Dadah.",
+    ],
+    b: [
+      "Eh udah malem ya? Aku pamit dulu ya, dadah!",
+      "Aku duluan ya, mau cari makan. Dadah semuanya!",
+    ],
+    c: [
+      "Oke guys, udahan dulu ya. Sampai ketemu lagi!",
+      "Udah cukup debatnya, aku pamit ya. Jaga diri!",
+    ],
+  },
+  en: {
+    a: [
+      "Alright, I'm out. Done arguing with you guys.",
+      "I'm heading out, my head hurts. Bye.",
+    ],
+    b: [
+      "Oh is it late already? I gotta go, bye bye!",
+      "I'm off to find food. See you guys!",
+    ],
+    c: [
+      "Okay guys, let's call it here. See you next time!",
+      "That's enough debating, take care everyone. Bye!",
+    ],
+  },
+  jv: {
+    a: [
+      "Wis ah, aku bali sik. Kesel debat karo kowe kabeh.",
+      "Aku pamit sik, sirahku panas. Dadah.",
+    ],
+    b: [
+      "Lho wis bengi ta? Aku pamit sik ya, dadah!",
+      "Aku bali sik arep golek mangan. Dadah kabeh!",
+    ],
+    c: [
+      "Yo wis kanca-kanca, wis sik ya. Ketemu maneh!",
+      "Wis cukup debate-e, aku pamit ya. Dijaga!",
+    ],
+  },
 };
