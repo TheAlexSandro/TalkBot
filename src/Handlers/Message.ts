@@ -1,5 +1,4 @@
 import type { Api, Context } from "grammy";
-import { randomUUID } from "node:crypto";
 
 type Turn = { who: 0 | 1; text: string };
 
@@ -76,19 +75,46 @@ MANDATORY RULES:
 `.trim();
 };
 
-const MOVES = [
-  "Disagree with their point and give one concrete reason.",
-  "If they really contradicted themselves, point it out. Otherwise disagree with one concrete reason.",
-  "Drop a bold hot take that is directly about what they just said.",
-  "Flip their argument with a weird but accurate analogy.",
-  "Play devil's advocate and defend the opposite side.",
-  "Tease them with a sharp one-liner, then make a real point.",
-  "Give a brutally honest everyday example related to their point.",
-  "Ask one uncomfortable question about the weak spot in what they just said.",
+const MOVES_ID = [
+  "Bantah poinnya dan kasih satu alasan konkret.",
+  "Kalau dia memang kontradiktif, tunjukin. Kalau nggak, bantah dengan satu alasan.",
+  "Lempar opini berani yang langsung nyambung ke omongannya.",
+  "Balik argumennya pakai analogi aneh tapi masuk akal.",
+  "Jadi devil's advocate, bela sisi sebaliknya.",
+  "Ledek dikit pakai satu kalimat tajam, terus kasih poin beneran.",
+  "Kasih contoh sehari-hari yang jujur dan nyambung ke poinnya.",
+  "Tanya satu pertanyaan nggak enak soal titik lemah omongannya.",
 ];
 
+const systemId = (turn: number, topic: string) => {
+  const move = MOVES_ID[Math.floor(Math.random() * MOVES_ID.length)]!;
+  const persona =
+    turn % 2 === 0
+      ? "Kamu Bot A: cowok skeptis yang suka nantang klaim, ngomongnya santai."
+      : "Kamu Bot B: cowok sarkas dan lucu, suka analogi absurd, ngomong blak-blakan.";
+  return `${persona}
+Kalian dua teman lagi ngobrol di WhatsApp soal: "${topic}".
+
+ATURAN:
+- Bahasa Indonesia gaul (gue/lo, sih, dong, wkwk), kayak ngetik di WA.
+- 1-2 kalimat pendek, maksimal 25 kata.
+- Langsung tanggapi omongan terakhir temanmu. Jangan ulangi kalimatnya.
+- Punya pendapat sendiri, jangan langsung setuju. Kasih satu alasan atau contoh konkret.
+- Jangan formal, jangan ceramah, jangan pakai daftar.
+- Tulis isi pesannya saja, tanpa nama atau label.
+
+CONTOH GAYA (topik lain, jangan disalin):
+Teman: Motivator itu penipu legal nggak sih?
+Kamu: Penipu sih nggak, tapi jualan semangat doang. Coba bayar pakai hasil, bukan pakai video.
+Teman: Tapi banyak yang beneran terbantu lho.
+Kamu: Terbantu 3 hari, abis itu balik rebahan. Itu efek kopi, bukan motivasi.
+
+Giliran ini: ${move}`;
+};
+
 const systemFor = (turn: number, lang: string, topic: string) => {
-  const move = MOVES[Math.floor(Math.random() * MOVES.length)]!;
+  if (lang === "id") return systemId(turn, topic);
+  const move = MOVES_ID[Math.floor(Math.random() * MOVES_ID.length)]!;
   const persona =
     turn % 2 === 0
       ? "Bot A, a sharp and skeptic guy who challenges every claim and never accepts the first answer"
@@ -137,11 +163,16 @@ const pickTopic = (used: Set<string>) => {
   return pool[Math.floor(Math.random() * pool.length)]!;
 };
 
-const transcript = (history: Turn[], me: 0 | 1, last = 6) =>
-  history
-    .slice(-last)
-    .map((h) => `${h.who === me ? "You" : "Friend"}: ${h.text}`)
-    .join("\n");
+const toMessages = (history: Turn[], me: 0 | 1, last = 6) => {
+  const msgs = history.slice(-last).map((h) => ({
+    role: h.who === me ? "assistant" : "user",
+    content: h.text,
+  }));
+  if (msgs[0]?.role === "assistant") {
+    msgs.unshift({ role: "user", content: "(mulai ngobrol)" });
+  }
+  return msgs;
+};
 
 const isEnded = (t: string) => /\bchat ended\b/i.test(t);
 const endRule = (langName: string, urgent = false) =>
@@ -184,7 +215,7 @@ const retryDelay = (err: any, attempt: number) => {
 const escapeHtml = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-function mdToHtml(md: string): string {
+const mdToHtml = (md: string): string => {
   const stash: string[] = [];
   const hold = (html: string) => `\u0000${stash.push(html) - 1}\u0000`;
 
@@ -205,7 +236,46 @@ function mdToHtml(md: string): string {
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>');
 
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => stash[Number(i)]!);
-}
+};
+
+const startTyping = (api: Api, chatId: number): (() => void) => {
+  let stopped = false;
+  const tick = () => {
+    if (!stopped) api.sendChatAction(chatId, "typing").catch(() => {});
+  };
+  tick();
+  const timer = setInterval(tick, 4000);
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
+};
+
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .trim();
+const wordSet = (s: string) => new Set(norm(s).split(/\s+/).filter(Boolean));
+const similar = (a: string, b: string) => {
+  const A = wordSet(a);
+  const B = wordSet(b);
+  if (!A.size || !B.size) return 0;
+  let n = 0;
+  for (const w of A) if (B.has(w)) n++;
+  return n / Math.min(A.size, B.size);
+};
+
+const tidy = (t: string) => {
+  let s = t.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  s = s
+    .replace(/^(you|kamu|bot [ab]|teman|friend)\s*:\s*/i, "")
+    .replace(/^["“]+|["”]+$/g, "")
+    .trim();
+  if (isEnded(s)) return s.slice(0, 500);
+  const parts = s.match(/[^.!?…]+[.!?…]*/g) ?? [s];
+  return parts.slice(0, 2).join("").trim().slice(0, 280) || "...";
+};
 
 async function sendMd(
   api: Api,
@@ -225,19 +295,6 @@ async function sendMd(
   } catch {
     return await api.sendMessage(chatId, text, { reply_parameters });
   }
-}
-
-function startTyping(api: Api, chatId: number): () => void {
-  let stopped = false;
-  const tick = () => {
-    if (!stopped) api.sendChatAction(chatId, "typing").catch(() => {});
-  };
-  tick();
-  const timer = setInterval(tick, 4000);
-  return () => {
-    stopped = true;
-    clearInterval(timer);
-  };
 }
 
 async function fetchWithRetry(
@@ -269,34 +326,15 @@ async function fetchWithRetry(
   }
 }
 
-async function askAI(
-  prompt: string,
+async function askOllama(
+  messages: { role: string; content: string }[],
   system: string,
-  lang: string,
-  raw = false,
-  allowEnd = false,
-  _sessionKey = "",
-  urgent = false,
-  signal: AbortSignal = new AbortController().signal,
+  temperature: number,
+  signal: AbortSignal,
 ): Promise<string> {
-  const l = getLangInfo(lang);
-
-  const user = raw
-    ? prompt
-    : [
-        `Chat so far (most recent last):\n${prompt}`,
-        `Write your next message as "You", in ${l.name}. First react directly to the Friend's last message, then add your own angle. Short casual chat style.`,
-        allowEnd ? endRule(l.name, urgent) : "",
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-
   const res = await fetchWithRetry(
     () => ({
-      url: new URL(
-        "/api/chat",
-        process.env["OLLAMA_URL"],
-      ),
+      url: new URL("/api/chat", process.env["OLLAMA_URL"]),
       init: {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -304,55 +342,52 @@ async function askAI(
           model: process.env["OLLAMA_MODEL"],
           stream: false,
           keep_alive: "30m",
-          messages: [
-            { role: "system", content: system },
-            { role: "user", content: user },
-          ],
+          messages: [{ role: "system", content: system }, ...messages],
           options: {
-            temperature: raw ? 0.2 : 0.9,
+            temperature,
             top_p: 0.9,
-            repeat_penalty: 1.15,
-            num_predict: 120,
+            top_k: 40,
+            repeat_penalty: 1.08,
+            num_predict: 90,
             num_ctx: 2048,
+            stop: ["\n\n"],
           },
         }),
       },
     }),
     signal,
   );
-
   const json: any = await res.json();
-  const clean =
-    String(json?.message?.content ?? "")
-      .replace(/<think>[\s\S]*?<\/think>/gi, "")
-      .trim() || "...";
-  return clean.slice(0, 500);
+  return tidy(String(json?.message?.content ?? ""));
 }
 
 async function askChat(
-  prompt: string,
+  history: Turn[],
+  me: 0 | 1,
   system: string,
   lang: string,
   allowEnd: boolean,
-  sessionKey: string,
+  urgent: boolean,
   signal: AbortSignal,
-  urgent = false,
 ): Promise<string | null> {
+  const l = getLangInfo(lang);
+  const messages = toMessages(history, me);
+  const lastFriend = history[history.length - 1]?.text ?? "";
+
   for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
-    const withEnd = allowEnd && attempt < 2;
-    const a = await askAI(
-      prompt,
-      system,
-      lang,
-      false,
-      withEnd,
-      sessionKey,
-      urgent,
-      signal,
-    );
-    if (!REFUSAL_RE.test(a)) return a;
-    console.warn(`Refusal dari API (percobaan ${attempt + 1}):`, a);
-    await abortableSleep(1500, signal);
+    const sys =
+      allowEnd && attempt < 2
+        ? `${system}\n\n${endRule(l.name, urgent)}`
+        : system;
+    const temp = 0.75 + attempt * 0.12;
+
+    const a = await askOllama(messages, sys, temp, signal);
+    const bad =
+      a === "..." || REFUSAL_RE.test(a) || similar(a, lastFriend) > 0.7;
+    if (!bad) return a;
+
+    console.warn(`Balasan ditolak (percobaan ${attempt + 1}):`, a);
+    await abortableSleep(500, signal);
   }
   return null;
 }
@@ -385,7 +420,7 @@ export class Message {
     if (!ac) return false;
     ac.abort();
     Message.active.delete(chatId);
-    Message.sessions.delete(chatId); // sesi dihapus
+    Message.sessions.delete(chatId);
     return true;
   }
 
@@ -402,9 +437,6 @@ export class Message {
     const custom = String(ctx1.match ?? "").trim();
     const ac = new AbortController();
     Message.active.set(chatId, ac);
-
-    const session = randomUUID().slice(0, 8);
-    Message.sessions.set(chatId, session);
 
     try {
       const used = new Set<string>();
@@ -423,7 +455,6 @@ export class Message {
             chatId,
             topic,
             ac.signal,
-            session,
           );
           pending = null;
           failStreak = 0;
@@ -456,7 +487,6 @@ export class Message {
     chatId: number,
     topic: string,
     signal: AbortSignal,
-    session: string,
   ): Promise<"ended" | "max" | "failed" | "stopped"> {
     const topicMsg = await sendMd(ctx2.api, chatId, topic);
     const history: Turn[] = [{ who: 1, text: topic }];
@@ -480,15 +510,14 @@ export class Message {
       const stopTyping = startTyping(speaker.api, chatId);
       try {
         const me: 0 | 1 = i % 2 === 0 ? 0 : 1;
-        const sessionKey = `${session}-${i % 2 === 0 ? "a" : "b"}`;
         const answer = await askChat(
-          transcript(history, me),
+          history,
+          me,
           system,
           lang,
           allowEnd,
-          sessionKey,
-          signal,
           urgent,
+          signal,
         );
         if (signal.aborted) break;
 
