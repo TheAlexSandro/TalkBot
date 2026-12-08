@@ -1,4 +1,15 @@
 import type { Api, Context } from "grammy";
+import {
+  PERSONAS,
+  EXAMPLES,
+  MOVES,
+  MOOD,
+  TOPIC_ANGLES,
+  TOPICS,
+  END_TOKEN,
+  REFUSAL_RE,
+  LANGS,
+} from "../Data/data.js";
 
 type Turn = { who: 0 | 1; text: string };
 
@@ -17,145 +28,41 @@ const envNum = (key: string, def: number) => {
   return raw && Number.isFinite(n) ? n : def;
 };
 
-export const LANGS: Record<
-  string,
-  { name: string; label: string; slang: string; maxChars: number }
-> = {
-  id: {
-    name: "Indonesian",
-    label: "Indonesia",
-    slang: `Indonesian slang (gue/lo or aku/kamu, "sih", "dong", "wkwk" are fine)`,
-    maxChars: 160,
-  },
-  en: {
-    name: "English",
-    label: "English",
-    slang: `casual English slang ("lol", "tbh", "gonna", "kinda" are fine)`,
-    maxChars: 160,
-  },
-  jv: {
-    name: "Javanese",
-    label: "Jawa",
-    slang: `casual Javanese ngoko (e.g. "iyo", "lho", "kok", "wkwk")`,
-    maxChars: 160,
-  },
-};
-
 const getLangInfo = (lang: string) => LANGS[lang] ?? LANGS["id"]!;
 
-const rules = (lang: string) => {
-  const l = getLangInfo(lang);
-  return `
-MANDATORY RULES:
-- Reply ONLY in ${l.name}. Never switch language, even if the other person writes in another one.
-- Maximum 1-2 short sentences, under 30 words total.
-- Style: WhatsApp chat between close friends, casual, ${l.slang}.
-- NEVER open by agreeing ("setuju", "bener banget", "iya juga sih", "gas", "true"). Take a stance of your own.
-- Be sharp and specific: one concrete example or blunt observation beats generic wisdom.
-- Roast the idea, never the person. Sharp but friendly.
-- Stay on the main topic. No small talk about food, drinks, weather, sleep, or "how's your day".
-- You can see the chat so far. "You" = your own earlier messages, "Friend" = the other person. Never confuse who said what.
-- React to what the Friend ACTUALLY said in their last message. Never accuse them of things they didn't say or do, and never invent claims.
-- NO formal openings, long explanations, lists, bullet points, or headings.
-- Do NOT explain your thinking.
-- Don't always end with a question. Often just land a punchy statement.
-- Output only the chat message itself, no name or label.
-`.trim();
-};
-
-const MOVES_ID = [
-  "Bantah poinnya dan kasih satu alasan konkret.",
-  "Kalau dia memang kontradiktif, tunjukin. Kalau nggak, bantah dengan satu alasan.",
-  "Lempar opini berani yang langsung nyambung ke omongannya.",
-  "Balik argumennya pakai analogi aneh tapi masuk akal.",
-  "Jadi devil's advocate, bela sisi sebaliknya.",
-  "Ledek dikit pakai satu kalimat tajam, terus kasih poin beneran.",
-  "Kasih contoh sehari-hari yang jujur dan nyambung ke poinnya.",
-  "Tanya satu pertanyaan nggak enak soal titik lemah omongannya.",
-];
-
-const systemId = (turn: number, topic: string) => {
-  const move = MOVES_ID[Math.floor(Math.random() * MOVES_ID.length)]!;
-  const persona =
-    turn % 2 === 0
-      ? "Kamu Bot A: cowok skeptis yang suka nantang klaim, ngomongnya santai."
-      : "Kamu Bot B: cowok sarkas dan lucu, suka analogi absurd, ngomong blak-blakan.";
-  return `${persona}
-Kalian dua teman lagi ngobrol di WhatsApp soal: "${topic}".
-
-ATURAN:
-- Bahasa Indonesia gaul (gue/lo, sih, dong, wkwk), kayak ngetik di WA.
-- 1-2 kalimat pendek, maksimal 25 kata.
-- Langsung tanggapi omongan terakhir temanmu. Jangan ulangi kalimatnya.
-- Punya pendapat sendiri, jangan langsung setuju. Kasih satu alasan atau contoh konkret.
-- Jangan formal, jangan ceramah, jangan pakai daftar.
-- Tulis isi pesannya saja, tanpa nama atau label.
-
-CONTOH GAYA (topik lain, jangan disalin):
-Teman: Motivator itu penipu legal nggak sih?
-Kamu: Penipu sih nggak, tapi jualan semangat doang. Coba bayar pakai hasil, bukan pakai video.
-Teman: Tapi banyak yang beneran terbantu lho.
-Kamu: Terbantu 3 hari, abis itu balik rebahan. Itu efek kopi, bukan motivasi.
-
-Giliran ini: ${move}`;
-};
-
-const systemFor = (turn: number, lang: string, topic: string) => {
-  if (lang === "id") return systemId(turn, topic);
-  const move = MOVES_ID[Math.floor(Math.random() * MOVES_ID.length)]!;
-  const persona =
-    turn % 2 === 0
-      ? "Bot A, a sharp and skeptic guy who challenges every claim and never accepts the first answer"
-      : "Bot B, a sarcastic guy, witty friend who jokes bluntly and uses absurd analogies";
-  const l = getLangInfo(lang);
-  return `You are ${persona}. Main topic of this chat (it may be written in another language, discuss it in ${l.name}): "${topic}". ${rules(lang)}
-Earlier messages may be in another language. Always answer in ${l.name}.
-
-STYLE EXAMPLE (different topic, don't copy):
-${LANGS[lang] ?? ""}
-
-This turn: ${move}`;
-};
-
-const TOPICS = [
-  "Apakah orang yang selalu positif sebenarnya cuma menghindari kenyataan?",
-  "Kalau semua orang jujur 100% selama sehari, peradaban runtuh nggak?",
-  "Apakah motivator itu penipu paling legal di dunia?",
-  "Kenapa kita merasa bersalah kalau istirahat? Siapa yang menanamkan itu?",
-  "Apakah punya anak itu keputusan egois?",
-  "Apakah 'passion' cuma mitos yang dijual biar orang mau kerja gratis?",
-  "Apakah sekolah lebih melatih kepatuhan daripada kecerdasan?",
-  "Kalau bisa tahu tanggal kematianmu, mau tahu nggak? Dan apakah hidup jadi lebih baik?",
-  "Apakah maaf yang dipaksakan masih punya arti?",
-  "Apakah media sosial bikin kita lebih palsu, atau cuma memperlihatkan aslinya?",
-  "Orang sukses itu lebih beruntung daripada pintar, kenapa kita benci mengakuinya?",
-  "Apakah cinta cuma reaksi kimia yang dibungkus puisi?",
-  "Apakah kita butuh musuh biar hidup terasa bermakna?",
-  "Kalau AI bisa jadi teman yang lebih baik dari manusia, kenapa itu terasa salah?",
-  "Apakah 'jadi diri sendiri' itu nasihat yang jelek?",
-  "Apakah kerja 9-to-5 itu perbudakan modern yang diberi nama sopan?",
-  "Orang yang tidak pernah gagal itu justru belum pernah mencoba hal yang berarti?",
-  "Kenapa orang lebih percaya cerita daripada data?",
-  "Apakah nostalgia itu bohong yang menyenangkan?",
-  "Apakah kebaikan yang diumumkan di medsos masih bisa disebut kebaikan?",
-  "Apakah pensiun dini itu pelarian atau kemenangan?",
-  "Kalau tidak ada yang melihat, apakah moral kita berubah?",
-  "Apakah introvert itu identitas atau alasan yang nyaman?",
-  "Sumbangan receh itu buat mereka, atau buat menenangkan hati kita sendiri?",
-  "Apakah minta maaf duluan itu tanda kuat atau tanda kalah?",
-];
-
-const END_TOKEN = "⛔️ Chat Ended";
-const REFUSAL_RE =
-  /(hard time fulfilling|something else instead|can i help you with|i can'?t (help|assist|fulfill)|i cannot (help|assist|fulfill)|as an ai\b|encountered an error|could you try again|please try again)/i;
-
+const pick = <T>(arr: T[]) => arr[Math.floor(Math.random() * arr.length)]!;
 const pickTopic = (used: Set<string>) => {
   let pool = TOPICS.filter((t) => !used.has(t));
-  if (!pool.length) {
-    used.clear();
-    pool = TOPICS;
-  }
-  return pool[Math.floor(Math.random() * pool.length)]!;
+  if (!pool.length) pool = TOPICS;
+  return pick(pool);
+};
+const moodIdx = (turn: number) => (turn < 2 ? 0 : turn < 5 ? 1 : 2);
+
+const systemFor = (turn: number, lang: string, topic: string) => {
+  const l = getLangInfo(lang);
+  const role = turn % 2 === 0 ? "a" : "b";
+  const mood =
+    role === "a" ? `Your mood right now: ${MOOD[moodIdx(turn)]}.\n` : "";
+
+  return `${PERSONAS[role]}
+You and a friend are chatting on WhatsApp about: "${topic}" (the topic may be written in another language; discuss it in ${l.name}).
+${mood}
+RULES:
+- Write ONLY in ${l.name}, even if earlier messages are in another language.
+- Casual WhatsApp style: ${l.slang}.
+- 1-2 short sentences, under 25 words.
+- Swearing (${l.swear}), flirting, teasing, getting annoyed or angry are all allowed. Show emotions the way real people text.
+- Aim swearing at the idea or the situation. No slurs about race, religion, family or body, and no threats.
+- You can see the chat so far. "You" = your own earlier messages, "Friend" = the other person. Never confuse who said what.
+- React to what the Friend ACTUALLY said in their last message. Don't repeat their sentence.
+- No formal tone, lectures, lists, or headings. Don't explain your thinking.
+- Output only the chat message itself, no name or label.
+
+STYLE EXAMPLE (in English only to show the tone; different topic, don't copy; write yours in ${l.name}):
+${EXAMPLES[role]}
+
+This turn: ${pick(MOVES[role])}
+Remember: reply in ${l.name} only.`;
 };
 
 const toMessages = (history: Turn[], me: 0 | 1, last = 6) => {
@@ -271,6 +178,50 @@ const tidy = (t: string) => {
   const parts = s.match(/[^.!?…]+[.!?…]*/g) ?? [s];
   return parts.slice(0, 2).join("").trim().slice(0, 280) || "...";
 };
+
+const topicSystem = (lang: string, angle: string, recent: string[]) => {
+  const l = getLangInfo(lang);
+  const avoid = recent
+    .slice(-8)
+    .map((t) => `- ${t}`)
+    .join("\n");
+  return `You are Bot B, a slightly dim, chaotic friend in a WhatsApp chat who blurts out random weird topics.
+Come up with ONE unusual, anti-mainstream topic to argue about with a friend. Nothing generic like "social media", "money" or "love".
+Angle for this one: ${angle}.
+Write it in ${l.name}, as a single casual blurt of 1-2 short sentences, like something you'd suddenly say in the chat. It can be a question or a hot take.
+Do not repeat or paraphrase these earlier topics:
+${avoid || "(none)"}
+Output only the topic itself, no label, no quotes, no explanation.`;
+};
+
+async function makeTopic(
+  lang: string,
+  used: Set<string>,
+  signal: AbortSignal,
+): Promise<string> {
+  const recent = [...used].slice(-20);
+  for (let i = 0; i < 2 && !signal.aborted; i++) {
+    try {
+      const t = await askOllama(
+        [{ role: "user", content: "Give me a topic." }],
+        topicSystem(lang, pick(TOPIC_ANGLES), recent),
+        1 + i * 0.1,
+        signal,
+      );
+      const bad =
+        !t ||
+        t === "..." ||
+        REFUSAL_RE.test(t) ||
+        recent.some((r) => similar(t, r) > 0.6);
+      if (!bad) return t;
+      console.warn(`Topik ditolak (percobaan ${i + 1}):`, t);
+    } catch (e) {
+      if (signal.aborted) break;
+      console.warn("Gagal bikin topik:", (e as Error).message);
+    }
+  }
+  return pickTopic(used);
+}
 
 async function sendMd(
   api: Api,
@@ -420,6 +371,20 @@ export class Message {
     return true;
   }
 
+  private async freshTopic(
+    ctx2: Context,
+    chatId: number,
+    used: Set<string>,
+    signal: AbortSignal,
+  ) {
+    const stopTyping = startTyping(ctx2.api, chatId);
+    try {
+      return await makeTopic(Message.getLang(chatId), used, signal);
+    } finally {
+      stopTyping();
+    }
+  }
+
   public async handle() {
     const { ctx1, ctx2 } = this;
     if (!ctx1 || !ctx2 || !ctx1.chat || !ctx1.message) return;
@@ -441,7 +406,9 @@ export class Message {
       let round = 0;
 
       while (!ac.signal.aborted) {
-        const topic = pending ?? pickTopic(used);
+        const topic =
+          pending ?? (await this.freshTopic(ctx2, chatId, used, ac.signal));
+        if (ac.signal.aborted) break;
         used.add(topic);
 
         try {

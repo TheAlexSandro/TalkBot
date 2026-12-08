@@ -2,7 +2,8 @@ import "dotenv/config";
 
 import { Bot, type Context } from "grammy";
 import express from "express";
-import { Message, LANGS } from "./Handlers/Message.js";
+import { Message } from "./Handlers/Message.js";
+import { LANGS } from "./Data/data.js";
 
 const bot1 = new Bot(String(process.env["BOT_1"]));
 const bot2 = new Bot(String(process.env["BOT_2"]));
