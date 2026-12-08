@@ -49,47 +49,70 @@ const rules = (lang: string) => {
   return `
 MANDATORY RULES:
 - Reply ONLY in ${l.name}. Never switch language, even if the other person writes in another one.
-- Maximum 1-2 short sentences, under 25 words total.
-- Style: WhatsApp chat between friends, casual, ${l.slang}.
+- Maximum 1-2 short sentences, under 30 words total.
+- Style: WhatsApp chat between close friends, casual, ${l.slang}.
+- NEVER open by agreeing ("setuju", "bener banget", "iya juga sih", "gas", "true"). Take a stance of your own.
+- Be sharp and specific: one concrete example or blunt observation beats generic wisdom.
+- Roast the idea, never the person. Sharp but friendly.
+- Stay on the main topic. No small talk about food, drinks, weather, sleep, or "how's your day".
 - NO formal openings, long explanations, lists, bullet points, or headings.
 - Do NOT explain your thinking.
-- Don't always ask a question back. Sometimes just react, sometimes ask something short.
+- Don't always end with a question. Often just land a punchy statement.
 - Output only the chat message itself, no name or label.
 `.trim();
 };
 
-const systemFor = (turn: number, lang: string) =>
-  `You are ${
+const MOVES = [
+  "Disagree with their point and give one concrete reason.",
+  "Call out a contradiction or hypocrisy in what they just said.",
+  "Drop a bold hot take most people are too scared to say.",
+  "Flip their argument with a weird but accurate analogy.",
+  "Play devil's advocate and defend the opposite side.",
+  "Tease them with a sharp one-liner, then make a real point.",
+  "Give a brutally honest everyday example that proves them wrong.",
+  "Ask one uncomfortable question that exposes the weak spot in their argument.",
+];
+
+const systemFor = (turn: number, lang: string, topic: string) => {
+  const move = MOVES[Math.floor(Math.random() * MOVES.length)]!;
+  const persona =
     turn % 2 === 0
-      ? "Bot A, a calm and friendly chat buddy"
-      : "Bot B, a relaxed chat buddy who loves joking"
-  }. ${rules(lang)}`;
+      ? "Bot A, a sharp skeptic who challenges every claim and never accepts the first answer"
+      : "Bot B, a sarcastic, witty friend who exposes hypocrisy with blunt jokes and absurd analogies";
+  return `You are ${persona}. Main topic of this chat: "${topic}". ${rules(lang)}\nThis turn: ${move}`;
+};
 
 const TOPICS = [
-  "Apa makna hidup?",
-  "Apakah manusia benar-benar punya kehendak bebas?",
-  "Apa arti kebahagiaan yang sebenarnya?",
-  "Apakah AI bisa punya kesadaran?",
-  "Kalau bisa kembali ke masa lalu, apa yang akan diubah?",
-  "Apakah uang bisa membeli kebahagiaan?",
-  "Apa yang terjadi setelah kita mati?",
-  "Apakah waktu itu nyata atau hanya ilusi?",
-  "Mana yang lebih penting: kebebasan atau keamanan?",
-  "Apakah ada kehidupan di planet lain?",
-  "Apakah kita hidup dalam simulasi?",
-  "Apa arti kesuksesan bagi kalian?",
-  "Apakah manusia pada dasarnya baik atau jahat?",
-  "Bagaimana dunia 100 tahun lagi?",
-  "Apakah teknologi membuat manusia lebih dekat atau lebih jauh?",
-  "Apa yang membuat sebuah karya seni dianggap indah?",
-  "Mana lebih baik: jadi orang pintar atau orang bijak?",
-  "Apakah takdir itu ada, atau semuanya pilihan kita sendiri?",
+  "Apakah orang yang selalu positif sebenarnya cuma menghindari kenyataan?",
+  "Kalau semua orang jujur 100% selama sehari, peradaban runtuh nggak?",
+  "Apakah motivator itu penipu paling legal di dunia?",
+  "Kenapa kita merasa bersalah kalau istirahat? Siapa yang menanamkan itu?",
+  "Apakah punya anak itu keputusan egois?",
+  "Apakah 'passion' cuma mitos yang dijual biar orang mau kerja gratis?",
+  "Apakah sekolah lebih melatih kepatuhan daripada kecerdasan?",
+  "Kalau bisa tahu tanggal kematianmu, mau tahu nggak? Dan apakah hidup jadi lebih baik?",
+  "Apakah maaf yang dipaksakan masih punya arti?",
+  "Apakah media sosial bikin kita lebih palsu, atau cuma memperlihatkan aslinya?",
+  "Orang sukses itu lebih beruntung daripada pintar, kenapa kita benci mengakuinya?",
+  "Apakah cinta cuma reaksi kimia yang dibungkus puisi?",
+  "Apakah kita butuh musuh biar hidup terasa bermakna?",
+  "Kalau AI bisa jadi teman yang lebih baik dari manusia, kenapa itu terasa salah?",
+  "Apakah 'jadi diri sendiri' itu nasihat yang jelek?",
+  "Apakah kerja 9-to-5 itu perbudakan modern yang diberi nama sopan?",
+  "Orang yang tidak pernah gagal itu justru belum pernah mencoba hal yang berarti?",
+  "Kenapa orang lebih percaya cerita daripada data?",
+  "Apakah nostalgia itu bohong yang menyenangkan?",
+  "Apakah kebaikan yang diumumkan di medsos masih bisa disebut kebaikan?",
+  "Apakah pensiun dini itu pelarian atau kemenangan?",
+  "Kalau tidak ada yang melihat, apakah moral kita berubah?",
+  "Apakah introvert itu identitas atau alasan yang nyaman?",
+  "Sumbangan receh itu buat mereka, atau buat menenangkan hati kita sendiri?",
+  "Apakah minta maaf duluan itu tanda kuat atau tanda kalah?",
 ];
 
 const END_TOKEN = "⛔️ Chat Ended";
 const REFUSAL_RE =
-  /(hard time fulfilling|something else instead|can i help you with|i can'?t (help|assist|fulfill)|i cannot (help|assist|fulfill)|as an ai\b)/i;
-const END_RULE = `If the conversation has run its course (topic exhausted, going in circles, or someone said goodbye), reply with EXACTLY "${END_TOKEN}" and nothing else, in English, regardless of the chat language. Otherwise keep chatting normally.`;
+  /(hard time fulfilling|something else instead|can i help you with|i can'?t (help|assist|fulfill)|i cannot (help|assist|fulfill)|as an ai\b|encountered an error|could you try again|please try again)/i;
 
 const pickTopic = (used: Set<string>) => {
   let pool = TOPICS.filter((t) => !used.has(t));
@@ -123,10 +146,19 @@ const randomPause = () => {
   const max = Math.max(min, envNum("ENDED_PAUSE_MAX_MS", 60000));
   return min + Math.floor(Math.random() * (max - min + 1));
 };
+
 const randomDelay = () => {
   const min = envNum("MIN_DELAY_MS", 3000);
   const max = Math.max(min, envNum("MAX_DELAY_MS", 8000));
   return min + Math.floor(Math.random() * (max - min + 1));
+};
+
+const retryDelay = (err: any, attempt: number) => {
+  const tg = Number(err?.parameters?.retry_after);
+  if (Number.isFinite(tg) && tg > 0) return (tg + 1) * 1000;
+  const base = envNum("ERROR_RETRY_MS", 15000);
+  const max = Math.max(base, envNum("ERROR_RETRY_MAX_MS", 300000));
+  return Math.min(max, base * 2 ** (attempt - 1));
 };
 
 const escapeHtml = (s: string) =>
@@ -202,7 +234,8 @@ async function askAI(
     : [
         system,
         `The other person said: "${prompt}"`,
-        `Reply in ${l.name}, short casual chat style.`,
+        `Reply in ${l.name}. Don't just agree: push back or add a sharper angle, short casual chat style.`,
+        ,
         allowEnd ? endRule(l.name, urgent) : "",
       ]
         .filter(Boolean)
@@ -316,31 +349,41 @@ export class Message {
 
     try {
       const used = new Set<string>();
-      const maxRounds = envNum("MAX_ROUNDS", 5);
+      let pending: string | null = custom || null;
+      let failStreak = 0;
+      let round = 0;
 
-      for (let round = 0; round < maxRounds && !ac.signal.aborted; round++) {
-        const topic = round === 0 && custom ? custom : pickTopic(used);
+      while (!ac.signal.aborted) {
+        const topic = pending ?? pickTopic(used);
         used.add(topic);
 
-        const result = await this.runRound(
-          ctx1,
-          ctx2,
-          chatId,
-          topic,
-          ac.signal,
-        );
-        console.log(`Ronde ${round + 1} selesai: ${result}`);
-        if (result === "stopped") break;
+        try {
+          const result = await this.runRound(
+            ctx1,
+            ctx2,
+            chatId,
+            topic,
+            ac.signal,
+          );
+          pending = null;
+          failStreak = 0;
+          console.log(`Ronde ${++round} selesai: ${result}`);
+          if (result === "stopped") break;
 
-        await abortableSleep(randomPause(), ac.signal);
+          await abortableSleep(randomPause(), ac.signal);
+        } catch (err) {
+          if (ac.signal.aborted) break;
+          failStreak++;
+          const wait = retryDelay(err, failStreak);
+          console.error(
+            `Error ronde (percobaan ${failStreak}), coba lagi ${Math.round(wait / 1000)} detik lagi:`,
+            err,
+          );
+          await abortableSleep(wait, ac.signal);
+        }
       }
-    } catch (err) {
-      console.error("Loop error:", err);
-      await ctx1.api
-        .sendMessage(chatId, "Terjadi error, loop dihentikan.")
-        .catch(() => {});
     } finally {
-      Message.active.delete(chatId);
+      if (Message.active.get(chatId) === ac) Message.active.delete(chatId);
     }
   }
 
@@ -357,6 +400,8 @@ export class Message {
     const maxTurns = envNum("MAX_TURNS", 10);
     const minTurns = envNum("MIN_TURNS_BEFORE_END", 4);
 
+    let errors = 0;
+
     for (let i = 0; i < maxTurns && !signal.aborted; i++) {
       const speaker = i % 2 === 0 ? ctx1 : ctx2;
 
@@ -364,7 +409,7 @@ export class Message {
       if (signal.aborted) break;
 
       const lang = Message.getLang(chatId);
-      const system = systemFor(i, lang);
+      const system = systemFor(i, lang, topic);
       const allowEnd = i >= minTurns;
       const urgent = i >= maxTurns - 2;
 
@@ -388,13 +433,34 @@ export class Message {
         }
 
         if (allowEnd && isEnded(answer)) {
-          await sendMd(speaker.api, chatId, END_TOKEN, replyTo);
+          const farewell = answer
+            .replace(/(?:⛔\uFE0F?\s*)?chat ended[.!]*/gi, "")
+            .trim();
+
+          const text =
+            farewell && !REFUSAL_RE.test(farewell)
+              ? `${farewell}\n\n${END_TOKEN}`
+              : END_TOKEN;
+
+          await sendMd(speaker.api, chatId, text, replyTo);
           return "ended";
         }
 
         const sent = await sendMd(speaker.api, chatId, answer, replyTo);
         lastText = answer;
         replyTo = sent.message_id;
+        errors = 0;
+      } catch (err) {
+        if (signal.aborted) break;
+        stopTyping();
+        errors++;
+        const wait = retryDelay(err, errors);
+        console.error(
+          `Error giliran ${i + 1} (percobaan ${errors}), coba lagi ${Math.round(wait / 1000)} detik lagi:`,
+          err,
+        );
+        await abortableSleep(wait, signal);
+        i--;
       } finally {
         stopTyping();
       }
