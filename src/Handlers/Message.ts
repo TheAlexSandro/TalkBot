@@ -119,7 +119,14 @@ const systemFor = (turn: number, lang: string, topic: string) => {
     turn % 2 === 0
       ? "Bot A, a sharp and skeptic guy who challenges every claim and never accepts the first answer"
       : "Bot B, a sarcastic guy, witty friend who jokes bluntly and uses absurd analogies";
-  return `You are ${persona}. Main topic of this chat: "${topic}". ${rules(lang)}\nThis turn: ${move}`;
+  const l = getLangInfo(lang);
+  return `You are ${persona}. Main topic of this chat (it may be written in another language, discuss it in ${l.name}): "${topic}". ${rules(lang)}
+Earlier messages may be in another language. Always answer in ${l.name}.
+
+STYLE EXAMPLE (different topic, don't copy):
+${LANGS[lang] ?? ""}
+
+This turn: ${move}`;
 };
 
 const TOPICS = [

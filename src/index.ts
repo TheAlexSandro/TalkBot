@@ -36,6 +36,9 @@ const pending = new Map<
 >();
 
 function register(slot: "ctx1" | "ctx2", ctx: Context) {
+  try {
+    ctx.deleteMessage();
+  } catch {}
   if (!ctx.chat || !ctx.message) return;
   const key = `${ctx.chat.id}:${ctx.message.message_id}`;
 
