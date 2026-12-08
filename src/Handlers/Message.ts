@@ -466,29 +466,31 @@ async function fetchWithRetry(
 let llmActive = 0;
 const llmWaiters: (() => void)[] = [];
 
-const acquireLlm = async (signal: AbortSignal) => {
-  while (llmActive >= Math.max(1, envNum("LLM_CONCURRENCY", 1))) {
-    await new Promise<void>((resolve) => {
-      const wake = () => {
-        signal.removeEventListener("abort", onAbort);
-        resolve();
-      };
-      const onAbort = () => {
-        const i = llmWaiters.indexOf(wake);
-        if (i >= 0) llmWaiters.splice(i, 1);
-        resolve();
-      };
-      llmWaiters.push(wake);
-      signal.addEventListener("abort", onAbort, { once: true });
-    });
-    if (signal.aborted) throw new Error("aborted");
+const acquireLlm = (signal: AbortSignal): Promise<void> => {
+  if (signal.aborted) return Promise.reject(new Error("aborted"));
+  if (llmActive < Math.max(1, envNum("LLM_CONCURRENCY", 1))) {
+    llmActive++;
+    return Promise.resolve();
   }
-  llmActive++;
+  return new Promise<void>((resolve, reject) => {
+    const grant = () => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    };
+    const onAbort = () => {
+      const i = llmWaiters.indexOf(grant);
+      if (i >= 0) llmWaiters.splice(i, 1);
+      reject(new Error("aborted"));
+    };
+    llmWaiters.push(grant);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 };
 
 const releaseLlm = () => {
-  llmActive--;
-  llmWaiters.shift()?.();
+  const next = llmWaiters.shift();
+  if (next) next();
+  else llmActive--;
 };
 
 async function askOllama(
@@ -496,9 +498,11 @@ async function askOllama(
   system: string,
   temperature: number,
   signal: AbortSignal,
+  onStart?: () => void,
 ): Promise<string> {
   const tq = Date.now();
   await acquireLlm(signal);
+  onStart?.();
   const t0 = Date.now();
   try {
     const numThread = envNum("LLM_NUM_THREAD", 0);
@@ -562,6 +566,7 @@ async function askChat(
   urgent: boolean,
   signal: AbortSignal,
   targetRole: Role,
+  onStart?: () => void,
 ): Promise<string | null> {
   const l = getLangInfo(lang);
   const messages = [{ role: "user", content: scene }];
@@ -575,7 +580,7 @@ async function askChat(
     const temp = 0.75 + attempt * 0.12;
 
     let a = scrub(
-      await askOllama(messages, sys, temp, signal),
+      await askOllama(messages, sys, temp, signal, onStart),
       lang,
       targetRole,
     );
@@ -779,7 +784,14 @@ export class Message {
         if (stopped() || reserved >= maxTurns) return;
         const slot = reserved++;
         const speaker = ctxs[me]!;
-        const stop = startTyping(speaker.api, chatId);
+        let stopTyping: (() => void) | null = null;
+        let tType = Date.now();
+        const startType = () => {
+          if (stopTyping) return;
+          stopTyping = startTyping(speaker.api, chatId);
+          tType = Date.now();
+        };
+        const stop = () => stopTyping?.();
         sig.addEventListener("abort", stop, { once: true });
         const t0 = Date.now();
         try {
@@ -818,6 +830,7 @@ export class Message {
                 slot >= maxTurns - 2,
                 sig,
                 target.who,
+                startType,
               );
               if (stopped()) return;
               if (answer === null) {
@@ -847,7 +860,7 @@ export class Message {
               }
 
               const hold =
-                typingHold(me, answer, slot === 0) - (Date.now() - t0);
+                typingHold(me, answer, slot === 0) - (Date.now() - tType);
               if (hold > 0) await abortableSleep(hold, sig);
               if (stopped()) return;
 
