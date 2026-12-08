@@ -1,5 +1,7 @@
 import type { Api, Context } from "grammy";
 
+type Turn = { who: 0 | 1; text: string };
+
 const envNum = (key: string, def: number) => {
   const raw = process.env[key];
   const n = Number(raw);
@@ -55,6 +57,8 @@ MANDATORY RULES:
 - Be sharp and specific: one concrete example or blunt observation beats generic wisdom.
 - Roast the idea, never the person. Sharp but friendly.
 - Stay on the main topic. No small talk about food, drinks, weather, sleep, or "how's your day".
+- You can see the chat so far. "You" = your own earlier messages, "Friend" = the other person. Never confuse who said what.
+- React to what the Friend ACTUALLY said in their last message. Never accuse them of things they didn't say or do, and never invent claims.
 - NO formal openings, long explanations, lists, bullet points, or headings.
 - Do NOT explain your thinking.
 - Don't always end with a question. Often just land a punchy statement.
@@ -64,13 +68,13 @@ MANDATORY RULES:
 
 const MOVES = [
   "Disagree with their point and give one concrete reason.",
-  "Call out a contradiction or hypocrisy in what they just said.",
-  "Drop a bold hot take most people are too scared to say.",
+  "If they really contradicted themselves, point it out. Otherwise disagree with one concrete reason.",
+  "Drop a bold hot take that is directly about what they just said.",
   "Flip their argument with a weird but accurate analogy.",
   "Play devil's advocate and defend the opposite side.",
   "Tease them with a sharp one-liner, then make a real point.",
-  "Give a brutally honest everyday example that proves them wrong.",
-  "Ask one uncomfortable question that exposes the weak spot in their argument.",
+  "Give a brutally honest everyday example related to their point.",
+  "Ask one uncomfortable question about the weak spot in what they just said.",
 ];
 
 const systemFor = (turn: number, lang: string, topic: string) => {
@@ -78,7 +82,7 @@ const systemFor = (turn: number, lang: string, topic: string) => {
   const persona =
     turn % 2 === 0
       ? "Bot A, a sharp skeptic who challenges every claim and never accepts the first answer"
-      : "Bot B, a sarcastic, witty friend who exposes hypocrisy with blunt jokes and absurd analogies";
+      : "Bot B, a sarcastic, witty friend who jokes bluntly and uses absurd analogies";
   return `You are ${persona}. Main topic of this chat: "${topic}". ${rules(lang)}\nThis turn: ${move}`;
 };
 
@@ -122,6 +126,12 @@ const pickTopic = (used: Set<string>) => {
   }
   return pool[Math.floor(Math.random() * pool.length)]!;
 };
+
+const transcript = (history: Turn[], me: 0 | 1, last = 6) =>
+  history
+    .slice(-last)
+    .map((h) => `${h.who === me ? "You" : "Friend"}: ${h.text}`)
+    .join("\n");
 
 const isEnded = (t: string) => /\bchat ended\b/i.test(t);
 const endRule = (langName: string, urgent = false) =>
@@ -198,6 +208,9 @@ async function sendMd(
     return await api.sendMessage(chatId, mdToHtml(text), {
       parse_mode: "HTML",
       reply_parameters,
+      link_preview_options: {
+        is_disabled: true,
+      },
     });
   } catch {
     return await api.sendMessage(chatId, text, { reply_parameters });
@@ -233,9 +246,8 @@ async function askAI(
     ? `${system}\n\nAnswer this: ${prompt}`
     : [
         system,
-        `The other person said: "${prompt}"`,
-        `Reply in ${l.name}. Don't just agree: push back or add a sharper angle, short casual chat style.`,
-        ,
+        `Chat so far (most recent last):\n${prompt}`,
+        `Write your next message as "You", in ${l.name}. First react directly to the Friend's last message, then add your own angle. Short casual chat style.`,
         allowEnd ? endRule(l.name, urgent) : "",
       ]
         .filter(Boolean)
@@ -395,7 +407,7 @@ export class Message {
     signal: AbortSignal,
   ): Promise<"ended" | "max" | "failed" | "stopped"> {
     const topicMsg = await sendMd(ctx2.api, chatId, topic);
-    let lastText = topic;
+    const history: Turn[] = [{ who: 1, text: topic }];
     let replyTo = topicMsg.message_id;
     const maxTurns = envNum("MAX_TURNS", 10);
     const minTurns = envNum("MIN_TURNS_BEFORE_END", 4);
@@ -415,9 +427,10 @@ export class Message {
 
       const stopTyping = startTyping(speaker.api, chatId);
       try {
+        const me: 0 | 1 = i % 2 === 0 ? 0 : 1;
         const sessionKey = `${chatId}-${i % 2 === 0 ? "a" : "b"}`;
         const answer = await askChat(
-          lastText,
+          transcript(history, me),
           system,
           lang,
           allowEnd,
@@ -447,7 +460,7 @@ export class Message {
         }
 
         const sent = await sendMd(speaker.api, chatId, answer, replyTo);
-        lastText = answer;
+        history.push({ who: me, text: answer });
         replyTo = sent.message_id;
         errors = 0;
       } catch (err) {
