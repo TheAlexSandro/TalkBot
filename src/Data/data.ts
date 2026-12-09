@@ -29,6 +29,30 @@ import type { Role } from "../Handlers/Message.js";
 //   "Tanya satu pertanyaan nggak enak soal titik lemah omongannya.",
 // ];
 
+export const NAME_ROLE: Record<string, Role> = {
+  claude: "a",
+  musang: "b",
+  alex: "c",
+  gerald: "d",
+  sona: "e",
+};
+
+export const BOT_NAME: Record<Role, string> = {
+  a: "claude/ctx1",
+  b: "musang/ctx2",
+  c: "alex/ctx3",
+  d: "gerald/ctx4",
+  e: "sona/ctx5",
+};
+
+export const ROLE_NAME: Record<Role, string> = {
+  a: "claude",
+  b: "musang",
+  c: "alex",
+  d: "gerald",
+  e: "sona",
+};
+
 export const TOPICS = [
   "Apakah orang yang selalu positif sebenarnya cuma menghindari kenyataan?",
   "Kalau semua orang jujur 100% selama sehari, peradaban runtuh nggak?",

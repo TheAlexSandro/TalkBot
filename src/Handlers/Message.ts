@@ -1,5 +1,7 @@
 import type { Api, Context } from "grammy";
 import {
+  NAME_ROLE,
+  BOT_NAME,
   PERSONAS,
   EXAMPLES,
   MOVES,
@@ -347,21 +349,13 @@ const tidy = (t: string) => {
   return parts.slice(0, 2).join("").trim().slice(0, 280) || "...";
 };
 
-const NAME_ROLE: Record<string, Role> = {
-  claude: "a",
-  musang: "b",
-  alex: "c",
-  gerald: "d",
-  sona: "e",
-};
-
 const scrub = (t: string, lang: string, target: Role | null) => {
   const li = getLangInfo(lang);
   const pron = (r?: Role) =>
     r !== undefined && r === target ? li.you : r === "e" ? li.her : li.him;
   const letters = lang === "en" ? "BCDE" : "ABCDE";
   return t
-    .replace(/\b(musang|alex|alex|claude|gerald|sona)\b/gi, (_, n: string) =>
+    .replace(/\b(musang|alex|claude|gerald|sona)\b/gi, (_, n: string) =>
       pron(NAME_ROLE[n.toLowerCase()]),
     )
     .replace(
@@ -395,14 +389,6 @@ const typingHold = (role: Role, text: string, first: boolean) => {
 
 const joinGap = () =>
   rand(envNum("JOIN_GAP_MIN_MS", 3000), envNum("JOIN_GAP_MAX_MS", 6000));
-
-const BOT_NAME: Record<Role, string> = {
-  a: "claude/ctx1",
-  b: "musang/ctx2",
-  c: "alex/ctx3",
-  d: "gerald/ctx4",
-  e: "sona/ctx5",
-};
 
 const topicSystem = (lang: string, angle: string, recent: string[]) => {
   const l = getLangInfo(lang);
@@ -438,7 +424,7 @@ async function makeTopic(
       const bad =
         !t ||
         t === "..." ||
-        REFUSAL_RE.test(t) ||
+        isBadReply(t) ||
         recent.some((r) => similar(t, r) > 0.6);
       if (!bad) return t;
       console.warn(`Topik ditolak (percobaan ${i + 1}):`, t);
@@ -507,6 +493,10 @@ async function sendMd(
 }
 
 const GEMINI_ROLES = new Set<Role>(["d", "e"]);
+const GEMINI_ERR_RE =
+  /(encountering an error|try something else for you|can i try something else|an error occurred|i'?m having trouble (processing|responding)|something went wrong while|sepertinya (aku|saya) (mengalami|menemui) (error|kesalahan)|(aku|saya) (mengalami|menemui) (error|kesalahan)|coba (hal|yang) lain (untuk|buat) (kamu|mu)|terjadi kesalahan saat)/i;
+
+const isBadReply = (t: string) => REFUSAL_RE.test(t) || GEMINI_ERR_RE.test(t);
 
 async function askChat(
   scene: string,
@@ -551,7 +541,11 @@ async function askChat(
     }
 
     const bad =
-      !a || a === "..." || REFUSAL_RE.test(a) || similar(a, lastFriend) > 0.7;
+      !a ||
+      a === "..." ||
+      isBadReply(raw) ||
+      isBadReply(a) ||
+      similar(a, lastFriend) > 0.7;
     if (!bad) return a;
 
     console.warn(`Balasan ditolak (percobaan ${attempt + 1}):`, a);
@@ -794,7 +788,7 @@ export class Message {
                 stop();
                 const farewell = stripEnd(answer);
                 const text =
-                  farewell && !REFUSAL_RE.test(farewell)
+                  farewell && !isBadReply(farewell)
                     ? `${farewell}\n\n${END_TOKEN}`
                     : END_TOKEN;
                 await sendMd(

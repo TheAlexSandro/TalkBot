@@ -3,7 +3,7 @@ import "dotenv/config";
 import { Bot, type Context } from "grammy";
 import express from "express";
 import { Message, ROLES, type Role } from "./Handlers/Message.js";
-import { LANGS } from "./Data/data.js";
+import { ROLE_NAME, LANGS } from "./Data/data.js";
 
 const bot1 = new Bot(String(process.env["BOT_1"]));
 const bot2 = new Bot(String(process.env["BOT_2"]));
@@ -35,14 +35,6 @@ for (const b of bots) {
 
 type Slots = Record<Role, Context | null>;
 const pending = new Map<string, Slots>();
-
-const ROLE_NAME: Record<Role, string> = {
-  a: "claude",
-  b: "musang",
-  c: "alex",
-  d: "gerald",
-  e: "sona",
-};
 
 function register(role: Role, ctx: Context) {
   ctx.deleteMessage().catch(() => {});
