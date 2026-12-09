@@ -1,0 +1,95 @@
+import { envNum, fetchWithRetry } from "../Utils/Utils.js";
+
+let llmActive = 0;
+const llmWaiters: (() => void)[] = [];
+
+const acquireLlm = (signal: AbortSignal): Promise<void> => {
+  if (signal.aborted) return Promise.reject(new Error("aborted"));
+  if (llmActive < Math.max(1, envNum("LLM_CONCURRENCY", 1))) {
+    llmActive++;
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    const grant = () => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    };
+    const onAbort = () => {
+      const i = llmWaiters.indexOf(grant);
+      if (i >= 0) llmWaiters.splice(i, 1);
+      reject(new Error("aborted"));
+    };
+    llmWaiters.push(grant);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+};
+
+const releaseLlm = () => {
+  const next = llmWaiters.shift();
+  if (next) next();
+  else llmActive--;
+};
+
+export async function askOllama(
+  messages: { role: string; content: string }[],
+  system: string,
+  temperature: number,
+  signal: AbortSignal,
+  onStart?: () => void,
+): Promise<string> {
+  const tq = Date.now();
+  await acquireLlm(signal);
+  onStart?.();
+  const t0 = Date.now();
+  try {
+    const numThread = envNum("LLM_NUM_THREAD", 0);
+    const res = await fetchWithRetry(
+      () => ({
+        url: new URL("/api/chat", process.env["OLLAMA_URL"]),
+        init: {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: process.env["OLLAMA_MODEL"],
+            stream: false,
+            think: false,
+            keep_alive: "30m",
+            messages: [{ role: "system", content: system }, ...messages],
+            options: {
+              temperature,
+              top_p: 0.9,
+              top_k: 40,
+              repeat_penalty: 1.08,
+              num_predict: envNum("LLM_NUM_PREDICT", 70),
+              num_ctx: 2048,
+              ...(numThread > 0 ? { num_thread: numThread } : {}),
+              stop: [
+                "\n\n",
+                "\nthe angry friend",
+                "\nthe dim friend",
+                "\nthe calm friend",
+                "\nthe friend",
+                "\nYou (",
+                "\nYou:",
+              ],
+            },
+          }),
+        },
+      }),
+      signal,
+    );
+    const json: any = await res.json();
+
+    const ms = (ns: unknown) => Math.round(Number(ns ?? 0) / 1e6);
+    const genTok = Number(json?.eval_count ?? 0);
+    const genMs = ms(json?.eval_duration);
+    console.log(
+      `[LLM] queue=${t0 - tq}ms wall=${Date.now() - t0}ms | ollama total=${ms(json?.total_duration)}ms load=${ms(json?.load_duration)}ms ` +
+        `prompt=${json?.prompt_eval_count ?? "?"}tok/${ms(json?.prompt_eval_duration)}ms ` +
+        `gen=${genTok}tok/${genMs}ms (${genMs ? ((genTok / genMs) * 1000).toFixed(1) : "?"} tok/s)`,
+    );
+    return String(json?.message?.content ?? "");
+  } finally {
+    releaseLlm();
+  }
+}

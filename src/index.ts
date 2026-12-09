@@ -2,12 +2,15 @@ import "dotenv/config";
 
 import { Bot, type Context } from "grammy";
 import express from "express";
-import { Message } from "./Handlers/Message.js";
+import { Message, ROLES, type Role } from "./Handlers/Message.js";
 import { LANGS } from "./Data/data.js";
 
 const bot1 = new Bot(String(process.env["BOT_1"]));
 const bot2 = new Bot(String(process.env["BOT_2"]));
 const bot3 = new Bot(String(process.env["BOT_3"]));
+const bot4 = new Bot(String(process.env["BOT_4"]));
+const bot5 = new Bot(String(process.env["BOT_5"]));
+const bots = [bot1, bot2, bot3, bot4, bot5];
 const app = express();
 
 const ADMINS = new Set(
@@ -24,43 +27,65 @@ if (ADMINS.size === 0) {
 }
 
 const isAdmin = (ctx: Context) => !!ctx.from && ADMINS.has(ctx.from.id);
-bot1.use(async (ctx, next) => {
-  if (isAdmin(ctx)) return next();
-});
+for (const b of bots) {
+  b.use(async (ctx, next) => {
+    if (isAdmin(ctx)) return next();
+  });
+}
 
-bot2.use(async (ctx, next) => {
-  if (isAdmin(ctx)) return next();
-});
+type Slots = Record<Role, Context | null>;
+const pending = new Map<string, Slots>();
 
-bot3.use(async (ctx, next) => {
-  if (isAdmin(ctx)) return next();
-});
+const ROLE_NAME: Record<Role, string> = {
+  a: "claude",
+  b: "musang",
+  c: "alex",
+  d: "gerald",
+  e: "sona",
+};
 
-const pending = new Map<
-  string,
-  { ctx1: Context | null; ctx2: Context | null; ctx3: Context | null }
->();
-
-function register(slot: "ctx1" | "ctx2" | "ctx3", ctx: Context) {
+function register(role: Role, ctx: Context) {
   ctx.deleteMessage().catch(() => {});
   if (!ctx.chat || !ctx.message) return;
   const key = `${ctx.chat.id}:${ctx.message.message_id}`;
 
-  const entry = pending.get(key) ?? { ctx1: null, ctx2: null, ctx3: null };
-  entry[slot] = ctx;
+  const isNew = !pending.has(key);
+  const entry: Slots = pending.get(key) ?? {
+    a: null,
+    b: null,
+    c: null,
+    d: null,
+    e: null,
+  };
+  entry[role] = ctx;
   pending.set(key, entry);
 
-  if (entry.ctx1 && entry.ctx2 && entry.ctx3) {
+  if (ROLES.every((r) => entry[r])) {
     pending.delete(key);
-    new Message(entry.ctx1, entry.ctx2, entry.ctx3).handle();
-  } else {
-    setTimeout(() => pending.delete(key), 10_000);
+    new Message(entry).handle();
+    return;
+  }
+
+  if (isNew) {
+    setTimeout(() => {
+      if (pending.get(key) !== entry) return;
+      pending.delete(key);
+      const missing = ROLES.filter((r) => !entry[r]).map((r) => ROLE_NAME[r]);
+      console.warn(`/chat batal, tidak diterima oleh: ${missing.join(", ")}`);
+      entry.a
+        ?.reply(
+          `/chat batal, bot ini tidak menerima perintah: ${missing.join(", ")}. Ketik /cek untuk memeriksa.`,
+        )
+        .catch(() => {});
+    }, 10_000);
   }
 }
 
-bot1.command("chat", (ctx) => register("ctx1", ctx));
-bot2.command("chat", (ctx) => register("ctx2", ctx));
-bot3.command("chat", (ctx) => register("ctx3", ctx));
+bot1.command("chat", (ctx) => register("a", ctx));
+bot2.command("chat", (ctx) => register("b", ctx));
+bot3.command("chat", (ctx) => register("c", ctx));
+bot4.command("chat", (ctx) => register("d", ctx));
+bot5.command("chat", (ctx) => register("e", ctx));
 
 bot1.command("sloop", async (ctx) => {
   const ok = Message.stop(ctx.chat.id);
@@ -104,6 +129,8 @@ const allBots = [
   { name: "claude", bot: bot1 },
   { name: "musang", bot: bot2 },
   { name: "gajah", bot: bot3 },
+  { name: "gerald", bot: bot4 },
+  { name: "sona", bot: bot5 },
 ];
 
 bot1.command("cek", async (ctx) => {
@@ -159,13 +186,8 @@ bot1.command("cek", async (ctx) => {
   await ctx.reply(lines.join("\n"));
 });
 
-bot1.catch((e) => console.error("bot1:", e));
-bot2.catch((e) => console.error("bot2:", e));
-bot3.catch((e) => console.error("bot3:", e));
-
-bot1.start();
-bot2.start();
-bot3.start();
+bots.forEach((b, i) => b.catch((e) => console.error(`bot${i + 1}:`, e)));
+for (const b of bots) b.start();
 
 app.get("/", (_req, res) => res.send("OK"));
 app.listen(3000, () => {

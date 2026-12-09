@@ -11,33 +11,27 @@ import {
   LANGS,
   MOVES_C_DEFEND,
   MOVES_C_CALM,
+  MOVES_C_MEDIATE,
   EXAMPLES_C,
+  MOVES_D,
+  EXAMPLES_D,
   TAG,
   BYE_LINES,
+  MOVES_A_D,
+  EXAMPLES_A_D,
 } from "../Data/data.js";
+import { askGemini, geminiSession, clearGeminiSessions } from "./Gemini.js";
+import { askOllama } from "./Ollama.js";
+import { envNum, abortableSleep } from "../Utils/Utils.js";
 
-export type Role = "a" | "b" | "c";
+export type Role = "a" | "b" | "c" | "d" | "e";
+export const ROLES: Role[] = ["a", "b", "c", "d", "e"];
 type Msg = {
   id: number;
   who: Role;
   text: string;
   to?: Role;
   replyToId?: number;
-};
-
-class HttpError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-const envNum = (key: string, def: number) => {
-  const raw = process.env[key];
-  const n = Number(raw);
-  return raw && Number.isFinite(n) ? n : def;
 };
 
 const getLangInfo = (lang: string) => LANGS[lang] ?? LANGS["id"]!;
@@ -56,39 +50,107 @@ const systemFor = (
   roles: Role[],
   lang: string,
   topic: string,
-  focus: "a" | "b" = "a",
+  focus: Role = "a",
   both = false,
 ) => {
   const l = getLangInfo(lang);
   const others = roles
     .filter((r) => r !== role)
     .map((r) => `the ${TAG[r]}`)
-    .join(" and ");
+    .join(", ");
   const mood =
     role === "a" ? `Your mood right now: ${MOOD[moodIdx(turn)]}.\n` : "";
   const peace =
     roles.includes("c") && role !== "c"
-      ? `\nThe calm friend is the peacemaker of the group and keeps trying to calm everyone down. ${role === "a" ? "You can snap at him or grudgingly listen." : "You like him."}`
+      ? `\nThe calm friend is the peacemaker of the group and keeps trying to calm everyone down. ${
+          role === "a"
+            ? "You can snap at him or grudgingly listen."
+            : role === "d"
+              ? "You find it annoying when he takes the other side."
+              : "You like him."
+        }`
       : "";
+
+  const cKey = focus === "a" ? "a" : focus === "b" ? "b" : "d";
+  const dKey = focus === "c" ? "c" : focus === "a" ? "a" : "other";
+
+  const dAim = {
+    c: `\nYou are replying to the calm friend. He is trying to calm things down or defend someone against the angry friend. Take the angry friend's side, defend him and tell the calm friend to stop butting in. No slurs, just push back.`,
+    a: `\nYou are replying to the angry friend. Back him up: agree with him, hype him up, add a reason why he's right.`,
+    other: `\nSomeone is talking to you. Answer them, but keep leaning towards the angry friend's side.`,
+  };
+
+  const aAim =
+    role === "a" && roles.includes("d")
+      ? focus === "d"
+        ? `\nYou are replying to the loyal friend. He is your buddy and he is on your side. Do NOT insult, mock or snap at him, even when you are in an exploding mood. Thank him or hype him up, and aim any anger at whoever you are really arguing with.`
+        : `\nThe loyal friend is your buddy who always has your back. Never insult, mock or snap at him, even when you are angry.`
+      : "";
+
   const aim =
     role === "c"
       ? focus === "a"
         ? `\nYou are replying to the angry friend. Check the chat to see who he is being harsh to; if he is going after the dim friend, defend the dim friend and push back on the angry one, gently but firmly, staying friendly. You did NOT insult anyone, so never apologize for it.`
-        : `\nYou are talking directly to the dim friend. Check the chat: if someone was harsh to him, calm him down and reassure him that it's okay. Address him directly. Never say you were the one who teased him.`
-      : "";
+        : focus === "b"
+          ? `\nYou are talking directly to the dim friend. Check the chat: if someone was harsh to him, calm him down and reassure him that it's okay. Address him directly. Never say you were the one who teased him.`
+          : `\nYou are replying to ${focus === "d" ? "the loyal friend, who is taking the angry friend's side" : "the carefree girl"}. Stay friendly, gently lower the heat and steer the group toward common ground. You did NOT insult anyone, so never apologize for it.`
+      : role === "d"
+        ? dAim[dKey]
+        : role === "e"
+          ? `\nYou are not replying to anyone in particular. Just drop a casual remark to the whole group.`
+          : role === "a"
+            ? aAim
+            : "";
+
   const bothLine = both
-    ? `\nBoth of your friends just said something to you. React to both of them in one short message.`
+    ? `\nTwo of your friends just said something to you. React to both of them in one short message.`
     : "";
+
   const move =
     role === "c"
-      ? pick(focus === "a" ? MOVES_C_DEFEND : MOVES_C_CALM)
-      : pick(MOVES[role]);
-  const example = role === "c" ? EXAMPLES_C[focus] : EXAMPLES[role];
+      ? pick(
+          focus === "a"
+            ? MOVES_C_DEFEND
+            : focus === "b"
+              ? MOVES_C_CALM
+              : MOVES_C_MEDIATE,
+        )
+      : role === "d"
+        ? pick(MOVES_D[dKey])
+        : role === "a" && focus === "d"
+          ? pick(MOVES_A_D)
+          : pick(MOVES[role]);
+
+  const example =
+    role === "c"
+      ? EXAMPLES_C[cKey]
+      : role === "d"
+        ? EXAMPLES_D[dKey]
+        : role === "a" && focus === "d"
+          ? EXAMPLES_A_D
+          : EXAMPLES[role];
+
   const tone =
     role === "c"
       ? `- Stay calm, warm and kind. No swearing, no insults. Sound like a chill friend who just wants everyone to get along.`
-      : `- Swearing (${l.swear}), flirting, teasing, getting annoyed or angry are all allowed. Show emotions the way real people text.
-- Aim swearing at the idea or the situation. No slurs about race, religion, family or body, and no threats.`;
+      : role === "e"
+        ? `- Stay cheerful, relaxed and unbothered. No swearing, no anger, no picking sides. Light and a little random.`
+        : `- Swearing (...), flirting, teasing, getting annoyed or angry are all allowed. ...
+- Aim swearing at the idea or the situation. No slurs about race, religion, family or body, and no threats.${
+            role === "a" && roles.includes("d")
+              ? `\n- Never aim any insult or anger at the loyal friend.`
+              : ""
+          }`;
+
+  const addressing =
+    role === "e"
+      ? `- NEVER call anyone by a name, letter or label (no "A", "B", "C", no bot names). You are talking to the whole group, so don't aim your message at one person.`
+      : `- NEVER call anyone by a name, letter or label (no "A", "B", "C", no bot names). Talk TO the person you are replying to, directly, using "${l.you}". Only use "${l.him}" for a third friend who is not part of this exchange. Never call the person you are answering "${l.him}".`;
+
+  const girl =
+    roles.includes("e") && role !== "e"
+      ? `\n- The carefree girl is a girl (say "${l.her}" for her); every other friend is a guy (say "${l.him}").`
+      : "";
 
   return `${PERSONAS[role]}
 You are in a WhatsApp group chat with ${others}, talking about: "${topic}" (the topic may be written in another language; discuss it in ${l.name}).${peace}${aim}${bothLine}
@@ -99,7 +161,7 @@ RULES:
 - 1-2 short sentences, under 25 words.
 ${tone}
 - The chat is shown as lines like "the angry friend (to the dim friend): text". "You" is you. Check carefully who said what and who it was said to. Never claim what someone else said or did as yours (no apologizing or taking credit for other people's words). Never write these labels yourself.
-- NEVER call anyone by a name, letter or label (no "A", "B", "C", no bot names). Talk TO the person you are replying to, directly, using "${l.you}". Only use "${l.him}" for a third friend who is not part of this exchange. Never call the person you are answering "${l.him}".
+${addressing}${girl}
 - React to what was ACTUALLY said in the last message. Don't repeat their sentence.
 - No formal tone, lectures, lists, or headings. Don't explain your thinking.
 - Output only the chat message itself, no name or label.
@@ -118,22 +180,34 @@ const buildScene = (
   target: Msg,
   lang: string,
   last = envNum("SCENE_LAST", 6),
+  free = false,
 ) => {
   const l = getLangInfo(lang);
   const line = (m: Msg) =>
     `${nameOf(m.who, me)}${m.to ? ` (to ${nameOf(m.to, me)})` : ""}: ${m.text}`;
+  const chat = `<chat>
+${log.slice(-last).map(line).join("\n")}
+</chat>`;
+
+  if (free) {
+    return `${chat}
+
+Nobody asked you anything. Drop a short casual remark to the whole group about what they're talking about, in your own carefree way. Don't reply to one person directly and don't repeat what was just said.
+Write only your message, with no labels and no names.`;
+  }
+
   const who = nameOf(target.who, me);
   const aimedAt = target.to
     ? `, which was said to ${nameOf(target.to, me)}`
     : "";
-  return `<chat>
-${log.slice(-last).map(line).join("\n")}
-</chat>
+  const him =
+    l.him === "him" ? (target.who === "e" ? l.her : "him") : "that person";
+  return `${chat}
 
 Now reply to this message from ${who}${aimedAt}:
 "${target.text}"
 
-You are answering ${who}, so talk TO ${l.him === "him" ? "him" : "that person"} directly and say "${l.you}". Use "${l.him}" only for a third friend who is not part of this exchange.
+You are answering ${who}, so talk TO ${him} directly and say "${l.you}". Use "${l.him}" only for a third friend who is not part of this exchange.
 Write only your message, with no labels and no names.`;
 };
 
@@ -153,18 +227,6 @@ const endRule = (langName: string, urgent = false) =>
   urgent
     ? `You are leaving the chat now. Write ONE short casual goodbye in ${langName} (say bye / see you / that you're heading out; a statement, NOT a question), then add the exact words "${END_TOKEN}" at the very end.`
     : `Only if YOU genuinely want to leave now (you're tired, bored, or the talk has run its course), write ONE short casual goodbye in ${langName} (a statement, NOT a question), then add the exact words "${END_TOKEN}" at the very end. If you still want to talk, just reply normally and NEVER write "${END_TOKEN}".`;
-
-const abortableSleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    if (signal.aborted) return resolve();
-    const t = setTimeout(done, ms);
-    function done() {
-      clearTimeout(t);
-      signal.removeEventListener("abort", done);
-      resolve();
-    }
-    signal.addEventListener("abort", done);
-  });
 
 const randomPause = () => {
   const min = envNum("ENDED_PAUSE_MIN_MS", 20000);
@@ -240,7 +302,7 @@ const similar = (a: string, b: string) => {
   return n / Math.min(A.size, B.size);
 };
 
-const LABEL_WHO = String.raw`(?:you|(?:the\s+)?(?:angry\s+|dim\s+|calm\s+)?friend)`;
+const LABEL_WHO = String.raw`(?:you|(?:the\s+)?(?:(?:angry|dim|calm|loyal|carefree)\s+)?(?:friend|girl))`;
 const LABEL_RE = new RegExp(
   String.raw`^\s*[*_\[]*${LABEL_WHO}(?:\s*,\s*${LABEL_WHO})*\s*(?:\([^)]*\))?[*_\]]*\s*:\s*`,
   "i",
@@ -273,10 +335,10 @@ const tidy = (t: string) => {
   let s = kept.join(" ").trim();
   s = s
     .replace(
-      /^\[(?:bot\s*)?(?:[abc]|angry friend|dim friend|calm friend)\]\s*:?\s*/i,
+      /^\[(?:bot\s*)?(?:[a-e]|angry friend|dim friend|calm friend|loyal friend|carefree girl)\]\s*:?\s*/i,
       "",
     )
-    .replace(/^(you|kamu|bot [abc]|teman|friend)\s*:\s*/i, "")
+    .replace(/^(you|kamu|bot [a-e]|teman|friend)\s*:\s*/i, "")
     .replace(/^["“]+|["”]+$/g, "")
     .trim();
   if (!s) return "...";
@@ -288,15 +350,18 @@ const tidy = (t: string) => {
 const NAME_ROLE: Record<string, Role> = {
   claude: "a",
   musang: "b",
-  gajah: "c",
+  alex: "c",
+  gerald: "d",
+  sona: "e",
 };
 
-const scrub = (t: string, lang: string, target: Role) => {
+const scrub = (t: string, lang: string, target: Role | null) => {
   const li = getLangInfo(lang);
-  const pron = (r?: Role) => (r === target ? li.you : li.him);
-  const letters = lang === "en" ? "BC" : "ABC";
+  const pron = (r?: Role) =>
+    r !== undefined && r === target ? li.you : r === "e" ? li.her : li.him;
+  const letters = lang === "en" ? "BCDE" : "ABCDE";
   return t
-    .replace(/\b(musang|gajah|claude)\b/gi, (_, n: string) =>
+    .replace(/\b(musang|alex|alex|claude|gerald|sona)\b/gi, (_, n: string) =>
       pron(NAME_ROLE[n.toLowerCase()]),
     )
     .replace(
@@ -324,7 +389,7 @@ const typingHold = (role: Role, text: string, first: boolean) => {
       envNum("CLAUDE_FIRST_TYPE_MAX_MS", 9000),
     );
   }
-  const perChar = { a: 45, b: 70, c: 55 }[role];
+  const perChar = { a: 45, b: 70, c: 55, d: 50, e: 60 }[role];
   return Math.min(8000, 1200 + text.length * perChar + rand(0, 1200));
 };
 
@@ -334,7 +399,9 @@ const joinGap = () =>
 const BOT_NAME: Record<Role, string> = {
   a: "claude/ctx1",
   b: "musang/ctx2",
-  c: "gajah/ctx3",
+  c: "alex/ctx3",
+  d: "gerald/ctx4",
+  e: "sona/ctx5",
 };
 
 const topicSystem = (lang: string, angle: string, recent: string[]) => {
@@ -360,11 +427,13 @@ async function makeTopic(
   const recent = [...used].slice(-20);
   for (let i = 0; i < 2 && !signal.aborted; i++) {
     try {
-      const t = await askOllama(
-        [{ role: "user", content: "Give me a topic." }],
-        topicSystem(lang, pick(TOPIC_ANGLES), recent),
-        1 + i * 0.1,
-        signal,
+      const t = tidy(
+        await askOllama(
+          [{ role: "user", content: "Give me a topic." }],
+          topicSystem(lang, pick(TOPIC_ANGLES), recent),
+          1 + i * 0.1,
+          signal,
+        ),
       );
       const bad =
         !t ||
@@ -437,128 +506,7 @@ async function sendMd(
   }
 }
 
-async function fetchWithRetry(
-  build: (attempt: number) => { url: URL; init: RequestInit },
-  signal: AbortSignal,
-  tries = 4,
-): Promise<Response> {
-  for (let n = 1; ; n++) {
-    try {
-      const { url, init } = build(n);
-      const res = await fetch(url, {
-        ...init,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
-      });
-      if (res.ok) return res;
-      const body = (await res.text().catch(() => "")).slice(0, 200);
-      throw new HttpError(res.status, `API error ${res.status}: ${body}`);
-    } catch (e) {
-      const retryable =
-        !(e instanceof HttpError) || e.status >= 500 || e.status === 429;
-      if (!retryable || n >= tries || signal.aborted) throw e;
-      const wait = Math.min(10000, 1500 * 2 ** (n - 1)) + Math.random() * 500;
-      console.warn(
-        `Retry ${n}/${tries - 1} dalam ${Math.round(wait)}ms:`,
-        (e as Error).message,
-      );
-      await abortableSleep(wait, signal);
-    }
-  }
-}
-
-let llmActive = 0;
-const llmWaiters: (() => void)[] = [];
-
-const acquireLlm = (signal: AbortSignal): Promise<void> => {
-  if (signal.aborted) return Promise.reject(new Error("aborted"));
-  if (llmActive < Math.max(1, envNum("LLM_CONCURRENCY", 1))) {
-    llmActive++;
-    return Promise.resolve();
-  }
-  return new Promise<void>((resolve, reject) => {
-    const grant = () => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    };
-    const onAbort = () => {
-      const i = llmWaiters.indexOf(grant);
-      if (i >= 0) llmWaiters.splice(i, 1);
-      reject(new Error("aborted"));
-    };
-    llmWaiters.push(grant);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-};
-
-const releaseLlm = () => {
-  const next = llmWaiters.shift();
-  if (next) next();
-  else llmActive--;
-};
-
-async function askOllama(
-  messages: { role: string; content: string }[],
-  system: string,
-  temperature: number,
-  signal: AbortSignal,
-  onStart?: () => void,
-): Promise<string> {
-  const tq = Date.now();
-  await acquireLlm(signal);
-  onStart?.();
-  const t0 = Date.now();
-  try {
-    const numThread = envNum("LLM_NUM_THREAD", 0);
-    const res = await fetchWithRetry(
-      () => ({
-        url: new URL("/api/chat", process.env["OLLAMA_URL"]),
-        init: {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: process.env["OLLAMA_MODEL"],
-            stream: false,
-            think: false,
-            keep_alive: "30m",
-            messages: [{ role: "system", content: system }, ...messages],
-            options: {
-              temperature,
-              top_p: 0.9,
-              top_k: 40,
-              repeat_penalty: 1.08,
-              num_predict: envNum("LLM_NUM_PREDICT", 70),
-              num_ctx: 2048,
-              ...(numThread > 0 ? { num_thread: numThread } : {}),
-              stop: [
-                "\n\n",
-                "\nthe angry friend",
-                "\nthe dim friend",
-                "\nthe calm friend",
-                "\nthe friend",
-                "\nYou (",
-                "\nYou:",
-              ],
-            },
-          }),
-        },
-      }),
-      signal,
-    );
-    const json: any = await res.json();
-
-    const ms = (ns: unknown) => Math.round(Number(ns ?? 0) / 1e6);
-    const genTok = Number(json?.eval_count ?? 0);
-    const genMs = ms(json?.eval_duration);
-    console.log(
-      `[LLM] queue=${t0 - tq}ms wall=${Date.now() - t0}ms | ollama total=${ms(json?.total_duration)}ms load=${ms(json?.load_duration)}ms ` +
-        `prompt=${json?.prompt_eval_count ?? "?"}tok/${ms(json?.prompt_eval_duration)}ms ` +
-        `gen=${genTok}tok/${genMs}ms (${genMs ? ((genTok / genMs) * 1000).toFixed(1) : "?"} tok/s)`,
-    );
-    return tidy(String(json?.message?.content ?? ""));
-  } finally {
-    releaseLlm();
-  }
-}
+const GEMINI_ROLES = new Set<Role>(["d", "e"]);
 
 async function askChat(
   scene: string,
@@ -568,7 +516,9 @@ async function askChat(
   allowEnd: boolean,
   urgent: boolean,
   signal: AbortSignal,
-  targetRole: Role,
+  targetRole: Role | null,
+  me: Role,
+  chatId: number,
   onStart?: () => void,
 ): Promise<string | null> {
   const l = getLangInfo(lang);
@@ -582,11 +532,18 @@ async function askChat(
         : system;
     const temp = envNum("LLM_TEMP", 0.3) + attempt * 0.12;
 
-    let a = scrub(
-      await askOllama(messages, sys, temp, signal, onStart),
-      lang,
-      targetRole,
-    );
+    const raw = GEMINI_ROLES.has(me)
+      ? tidy(
+          await askGemini(
+            `${sys}\n\n${scene}`,
+            geminiSession(chatId, me),
+            signal,
+            onStart,
+          ),
+        )
+      : tidy(await askOllama(messages, sys, temp, signal, onStart));
+
+    let a = scrub(raw, lang, targetRole);
 
     if (isEnded(a)) {
       const rest = stripEnd(a);
@@ -606,20 +563,11 @@ async function askChat(
 export class Message {
   private static active = new Map<number, AbortController>();
   private static langs = new Map<number, string>();
-  private static sessions = new Map<number, string>();
 
-  private ctx1: Context | null;
-  private ctx2: Context | null;
-  private ctx3: Context | null;
+  private ctxs: Record<Role, Context | null>;
 
-  constructor(
-    ctx1: Context | null,
-    ctx2: Context | null,
-    ctx3: Context | null = null,
-  ) {
-    this.ctx1 = ctx1;
-    this.ctx2 = ctx2;
-    this.ctx3 = ctx3;
+  constructor(ctxs: Record<Role, Context | null>) {
+    this.ctxs = ctxs;
   }
 
   public static getLang(chatId: number): string {
@@ -637,7 +585,7 @@ export class Message {
     if (!ac) return false;
     ac.abort();
     Message.active.delete(chatId);
-    Message.sessions.delete(chatId);
+    clearGeminiSessions(chatId);
     return true;
   }
 
@@ -656,7 +604,7 @@ export class Message {
   }
 
   public async handle() {
-    const { ctx1, ctx2, ctx3 } = this;
+    const { a: ctx1, b: ctx2 } = this.ctxs;
     if (!ctx1 || !ctx2 || !ctx1.chat || !ctx1.message) return;
 
     const chatId = ctx1.chat.id;
@@ -682,14 +630,7 @@ export class Message {
         used.add(topic);
 
         try {
-          const result = await this.runRound(
-            ctx1,
-            ctx2,
-            ctx3,
-            chatId,
-            topic,
-            ac.signal,
-          );
+          const result = await this.runRound(chatId, topic, ac.signal);
           pending = null;
           failStreak = 0;
           console.log(`Ronde ${++round} selesai: ${result}`);
@@ -705,30 +646,29 @@ export class Message {
             err,
           );
           await abortableSleep(wait, ac.signal);
+        } finally {
+          clearGeminiSessions(chatId);
         }
       }
     } finally {
       if (Message.active.get(chatId) === ac) {
         Message.active.delete(chatId);
-        Message.sessions.delete(chatId);
+        clearGeminiSessions(chatId);
       }
     }
   }
 
   private async runRound(
-    ctx1: Context,
-    ctx2: Context,
-    ctx3: Context | null,
     chatId: number,
     topic: string,
     signal: AbortSignal,
   ): Promise<"ended" | "max" | "failed" | "stopped"> {
-    const roles: Role[] = ctx3 ? ["a", "b", "c"] : ["a", "b"];
-    const ctxs: Record<Role, Context | null> = { a: ctx1, b: ctx2, c: ctx3 };
+    const ctxs = this.ctxs;
+    const roles = ROLES.filter((r) => ctxs[r]);
     const round = new AbortController();
     const sig = AbortSignal.any([signal, round.signal]);
     const halt = () => round.abort();
-    const topicMsg = await sendMd(ctx2.api, chatId, topic, [], BOT_NAME.b);
+    const topicMsg = await sendMd(ctxs.b!.api, chatId, topic, [], BOT_NAME.b);
     const topicId = topicMsg.message_id;
     const log: Msg[] = [{ id: topicId, who: "b", text: topic }];
     const byId = new Map<number, Msg>([[topicId, log[0]!]]);
@@ -738,9 +678,13 @@ export class Message {
     const maxTurns = envNum("MAX_TURNS", 10);
     const minTurns = envNum("MIN_TURNS_BEFORE_END", 4);
     const joinProb = envNum("JOIN_PROB", 0.6);
+    const geraldOnCalm = envNum("GERALD_ON_CALM_PROB", 0.85);
+    const geraldOnClaude = envNum("GERALD_ON_CLAUDE_PROB", 0.35);
+    const sonaProb = envNum("SONA_PROB", 0.4);
     let reserved = 0;
     let ended = false;
     let failed = false;
+    let sonaBusy = false;
     let prevLang = Message.getLang(chatId);
 
     const answered = new Set<string>();
@@ -787,6 +731,7 @@ export class Message {
         if (stopped() || reserved >= maxTurns) return;
         const slot = reserved++;
         const speaker = ctxs[me]!;
+        const free = me === "e";
         let stopTyping: (() => void) | null = null;
         let tType = Date.now();
         const startType = () => {
@@ -796,7 +741,6 @@ export class Message {
         };
         const stop = () => stopTyping?.();
         sig.addEventListener("abort", stop, { once: true });
-        const t0 = Date.now();
         try {
           for (let attempt = 1; !stopped(); attempt++) {
             try {
@@ -807,17 +751,16 @@ export class Message {
                 console.log(`Bahasa berganti ke ${lang}, riwayat direset`);
               }
 
-              const others = new Set(
+              const toMe = new Set(
                 log
                   .slice(-3)
-                  .filter((m) => m.who !== me)
+                  .filter((m) => m.who !== me && m.to === me)
                   .map((m) => m.who),
               );
-              const focus: "a" | "b" = target.who === "a" ? "a" : "b";
               const allowEnd = slot >= minTurns;
 
               const answer = await askChat(
-                buildScene(log, me, target, lang),
+                buildScene(log, me, target, lang, undefined, free),
                 target.text,
                 systemFor(
                   slot,
@@ -825,14 +768,16 @@ export class Message {
                   roles,
                   lang,
                   topic,
-                  focus,
-                  others.size >= 2,
+                  target.who,
+                  toMe.size >= 2,
                 ),
                 lang,
                 allowEnd,
                 slot >= maxTurns - 2,
                 sig,
-                target.who,
+                free ? null : target.who,
+                me,
+                chatId,
                 startType,
               );
               if (stopped()) return;
@@ -860,6 +805,7 @@ export class Message {
                   BOT_NAME[me],
                   true,
                 );
+                clearGeminiSessions(chatId);
                 return;
               }
 
@@ -872,15 +818,14 @@ export class Message {
                 speaker.api,
                 chatId,
                 answer,
-                targetsFor(target.id),
+                free ? [] : targetsFor(target.id),
                 BOT_NAME[me],
               );
               const msg: Msg = {
                 id: sent.message_id,
                 who: me,
                 text: answer,
-                to: target.who,
-                replyToId: target.id,
+                ...(free ? {} : { to: target.who, replyToId: target.id }),
               };
               log.push(msg);
               byId.set(msg.id, msg);
@@ -908,22 +853,45 @@ export class Message {
       if (stopped() || reserved >= maxTurns) return;
 
       const isTopic = M.id === topicId;
-      const required: Role | undefined = isTopic
-        ? "a"
-        : M.to && M.to !== M.who && roles.includes(M.to)
-          ? M.to
-          : undefined;
-
       const base = isTopic ? firstClaudeDelay() : randomDelay();
-      if (required) spawn(() => respond(required, M, base));
+      const required: Role = isTopic
+        ? "a"
+        : M.to && M.to !== M.who && M.to !== "e" && roles.includes(M.to)
+          ? M.to
+          : pick(roles.filter((r) => r !== M.who && r !== "e"));
+      spawn(() => respond(required, M, base));
 
-      if (isTopic || !required) return;
-      const joiner = roles.find((r) => r !== M.who && r !== required);
-      if (!joiner || Math.random() >= joinProb) return;
+      if (isTopic) return;
+      const core = (["a", "b", "c"] as Role[]).filter(
+        (r) => roles.includes(r) && r !== M.who && r !== required,
+      );
+      if (core.length && Math.random() < joinProb) {
+        const joiner = pick(core);
+        const T = M.replyToId ? byId.get(M.replyToId) : undefined;
+        const target = T && T.who !== joiner && Math.random() < 0.4 ? T : M;
+        spawn(() => respond(joiner, target, base + joinGap()));
+      }
 
-      const T = M.replyToId ? byId.get(M.replyToId) : undefined;
-      const target = T && T.who !== joiner && Math.random() < 0.4 ? T : M;
-      spawn(() => respond(joiner, target, base + joinGap()));
+      if (roles.includes("d") && M.who !== "d" && required !== "d") {
+        const p =
+          M.who === "c" ? geraldOnCalm : M.who === "a" ? geraldOnClaude : 0;
+        if (Math.random() < p) spawn(() => respond("d", M, base + joinGap()));
+      }
+
+      if (
+        roles.includes("e") &&
+        M.who !== "e" &&
+        !sonaBusy &&
+        !log.slice(-3).some((m) => m.who === "e") &&
+        Math.random() < sonaProb
+      ) {
+        sonaBusy = true;
+        spawn(() =>
+          respond("e", M, base + joinGap() + rand(0, 3000)).finally(() => {
+            sonaBusy = false;
+          }),
+        );
+      }
     };
 
     react(log[0]!);
@@ -938,13 +906,14 @@ export class Message {
     const lang = Message.getLang(chatId);
     const line = pick((BYE_LINES[lang] ?? BYE_LINES["id"]!)[lastRole]);
     await sendMd(
-      (ctxs[lastRole] ?? ctx1).api,
+      (ctxs[lastRole] ?? ctxs.a!).api,
       chatId,
       `${line}\n\n${END_TOKEN}`,
       targetsFor(tail),
       BOT_NAME[lastRole],
       true,
     );
+    clearGeminiSessions(chatId);
     return "max";
   }
 }
