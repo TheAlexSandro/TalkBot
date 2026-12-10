@@ -42,6 +42,9 @@ const getOllamaEndpoints = (): OllamaEndpoint[] => {
   return list;
 };
 
+const endpointDownUntil = new Map<string, number>();
+const COOLDOWN_MS = 60_000;
+
 async function fetchOllamaChat(
   body: string,
   signal: AbortSignal,
@@ -51,9 +54,17 @@ async function fetchOllamaChat(
     throw new Error("OLLAMA_URL belum di-set");
   }
 
+  const now = Date.now();
+  const order = endpoints.map(
+    (_, n) => (activeEndpoint + n) % endpoints.length,
+  );
+  const ready = order.filter(
+    (i) => (endpointDownUntil.get(endpoints[i]!.name) ?? 0) <= now,
+  );
+  const tryList = ready.length > 0 ? ready : order;
+
   let lastErr: unknown;
-  for (let n = 0; n < endpoints.length; n++) {
-    const idx = (activeEndpoint + n) % endpoints.length;
+  for (const idx of tryList) {
     const ep = endpoints[idx]!;
     try {
       const res = await fetchWithRetry(
@@ -67,15 +78,16 @@ async function fetchOllamaChat(
         }),
         signal,
       );
+      endpointDownUntil.delete(ep.name);
       if (idx !== activeEndpoint) {
         console.warn(`[LLM] pindah ke ${ep.name}`);
         activeEndpoint = idx;
       }
-      console.log(`[LLM] ${ep.name} (${new URL(ep.url).host}) -> ${res.status}`);
       return res;
     } catch (err) {
       if (signal.aborted) throw err;
       lastErr = err;
+      endpointDownUntil.set(ep.name, Date.now() + COOLDOWN_MS);
       console.warn(`[LLM] ${ep.name} gagal: ${String(err)}`);
     }
   }
