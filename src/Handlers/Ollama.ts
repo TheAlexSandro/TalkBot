@@ -1,6 +1,9 @@
 import { envNum, fetchWithRetry } from "../Utils/Utils.js";
 
+type OllamaEndpoint = { name: string; url: string };
+
 let llmActive = 0;
+let activeEndpoint = 0;
 const llmWaiters: (() => void)[] = [];
 
 const acquireLlm = (signal: AbortSignal): Promise<void> => {
@@ -30,6 +33,54 @@ const releaseLlm = () => {
   else llmActive--;
 };
 
+const getOllamaEndpoints = (): OllamaEndpoint[] => {
+  const list: OllamaEndpoint[] = [];
+  for (const name of ["OLLAMA_URL", "OLLAMA_URL_2"]) {
+    const url = process.env[name];
+    if (url) list.push({ name, url });
+  }
+  return list;
+};
+
+async function fetchOllamaChat(
+  body: string,
+  signal: AbortSignal,
+): Promise<Response> {
+  const endpoints = getOllamaEndpoints();
+  if (endpoints.length === 0) {
+    throw new Error("OLLAMA_URL belum di-set");
+  }
+
+  let lastErr: unknown;
+  for (let n = 0; n < endpoints.length; n++) {
+    const idx = (activeEndpoint + n) % endpoints.length;
+    const ep = endpoints[idx]!;
+    try {
+      const res = await fetchWithRetry(
+        () => ({
+          url: new URL("/api/chat", ep.url),
+          init: {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+          },
+        }),
+        signal,
+      );
+      if (idx !== activeEndpoint) {
+        console.warn(`[LLM] pindah ke ${ep.name}`);
+        activeEndpoint = idx;
+      }
+      return res;
+    } catch (err) {
+      if (signal.aborted) throw err;
+      lastErr = err;
+      console.warn(`[LLM] ${ep.name} gagal: ${String(err)}`);
+    }
+  }
+  throw lastErr;
+}
+
 export async function askOllama(
   messages: { role: string; content: string }[],
   system: string,
@@ -43,41 +94,32 @@ export async function askOllama(
   const t0 = Date.now();
   try {
     const numThread = envNum("LLM_NUM_THREAD", 0);
-    const res = await fetchWithRetry(
-      () => ({
-        url: new URL("/api/chat", process.env["OLLAMA_URL"]),
-        init: {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: process.env["OLLAMA_MODEL"],
-            stream: false,
-            think: false,
-            keep_alive: "30m",
-            messages: [{ role: "system", content: system }, ...messages],
-            options: {
-              temperature,
-              top_p: 0.9,
-              top_k: 40,
-              repeat_penalty: 1.08,
-              num_predict: envNum("LLM_NUM_PREDICT", 70),
-              num_ctx: 2048,
-              ...(numThread > 0 ? { num_thread: numThread } : {}),
-              stop: [
-                "\n\n",
-                "\nthe angry friend",
-                "\nthe dim friend",
-                "\nthe calm friend",
-                "\nthe friend",
-                "\nYou (",
-                "\nYou:",
-              ],
-            },
-          }),
-        },
-      }),
-      signal,
-    );
+    const body = JSON.stringify({
+      model: process.env["OLLAMA_MODEL"],
+      stream: false,
+      think: false,
+      keep_alive: "30m",
+      messages: [{ role: "system", content: system }, ...messages],
+      options: {
+        temperature,
+        top_p: 0.9,
+        top_k: 40,
+        repeat_penalty: 1.08,
+        num_predict: envNum("LLM_NUM_PREDICT", 70),
+        num_ctx: 2048,
+        ...(numThread > 0 ? { num_thread: numThread } : {}),
+        stop: [
+          "\n\n",
+          "\nthe angry friend",
+          "\nthe dim friend",
+          "\nthe calm friend",
+          "\nthe friend",
+          "\nYou (",
+          "\nYou:",
+        ],
+      },
+    });
+    const res = await fetchOllamaChat(body, signal);
     const json: any = await res.json();
 
     const ms = (ns: unknown) => Math.round(Number(ns ?? 0) / 1e6);
