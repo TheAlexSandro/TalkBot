@@ -71,6 +71,7 @@ async function fetchOllamaChat(
         console.warn(`[LLM] pindah ke ${ep.name}`);
         activeEndpoint = idx;
       }
+      console.log(`[LLM] ${ep.name} (${new URL(ep.url).host}) -> ${res.status}`);
       return res;
     } catch (err) {
       if (signal.aborted) throw err;
