@@ -21,6 +21,7 @@ import {
   BYE_LINES,
   MOVES_A_D,
   EXAMPLES_A_D,
+  EXAMPLES_E,
 } from "../Data/data.js";
 import { askGemini, geminiSession, clearGeminiSessions } from "./Gemini.js";
 import { askOllama } from "./Ollama.js";
@@ -127,10 +128,12 @@ const systemFor = (
     role === "c"
       ? EXAMPLES_C[cKey]
       : role === "d"
-        ? EXAMPLES_D[dKey]
-        : role === "a" && focus === "d"
-          ? EXAMPLES_A_D
-          : EXAMPLES[role];
+        ? pick(EXAMPLES_D[dKey])
+        : role === "e"
+          ? pick(EXAMPLES_E)
+          : role === "a" && focus === "d"
+            ? EXAMPLES_A_D
+            : EXAMPLES[role];
 
   const tone =
     role === "c"
@@ -165,6 +168,7 @@ ${tone}
 - The chat is shown as lines like "the angry friend (to the dim friend): text". "You" is you. Check carefully who said what and who it was said to. Never claim what someone else said or did as yours (no apologizing or taking credit for other people's words). Never write these labels yourself.
 ${addressing}${girl}
 - React to what was ACTUALLY said in the last message. Don't repeat their sentence.
+- Don't recycle your own wording: vary your first words, sentence shape and jokes from message to message.
 - No formal tone, lectures, lists, or headings. Don't explain your thinking.
 - Output only the chat message itself, no name or label.
 
@@ -302,6 +306,27 @@ const similar = (a: string, b: string) => {
   let n = 0;
   for (const w of A) if (B.has(w)) n++;
   return n / Math.min(A.size, B.size);
+};
+const words = (s: string) => norm(s).split(/\s+/).filter(Boolean);
+const bigrams = (s: string) => {
+  const w = words(s);
+  const out = new Set<string>();
+  for (let i = 0; i < w.length - 1; i++) out.add(`${w[i]} ${w[i + 1]}`);
+  return out;
+};
+
+const repeatsOwn = (a: string, prev: string[]) => {
+  const wa = words(a);
+  if (!prev.length || wa.length < 2) return false;
+  const opener = wa.slice(0, 2).join(" ");
+  if (prev.some((p) => words(p).slice(0, 2).join(" ") === opener)) return true;
+  const A = bigrams(a);
+  if (!A.size) return false;
+  const seen = new Set<string>();
+  for (const p of prev) for (const g of bigrams(p)) seen.add(g);
+  let n = 0;
+  for (const g of A) if (seen.has(g)) n++;
+  return n / A.size >= envNum("REPEAT_BIGRAM", 0.34);
 };
 
 const LABEL_WHO = String.raw`(?:you|(?:the\s+)?(?:(?:angry|dim|calm|loyal|carefree)\s+)?(?:friend|girl))`;
@@ -509,17 +534,23 @@ async function askChat(
   targetRole: Role | null,
   me: Role,
   chatId: number,
+  avoid: string[] = [],
   onStart?: () => void,
 ): Promise<string | null> {
   const l = getLangInfo(lang);
   const messages = [{ role: "user", content: scene }];
   const offerEnd = urgent || Math.random() < envNum("END_PROB", 0.3);
+  const avoidLine = avoid.length
+    ? `\n\nYour own recent messages (for reference only):\n${avoid.map((x) => `- ${x}`).join("\n")}\nDo NOT reuse their openers, phrases, jokes or sentence shape. Say something clearly different.`
+    : "";
+  let hint = "";
 
   for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
+    const base = `${system}${avoidLine}${hint}`;
     const sys =
       allowEnd && offerEnd && attempt < 2
-        ? `${system}\n\n${endRule(l.name, urgent)}`
-        : system;
+        ? `${base}\n\n${endRule(l.name, urgent)}`
+        : base;
     const temp = envNum("LLM_TEMP", 0.3) + attempt * 0.12;
 
     const raw = GEMINI_ROLES.has(me)
@@ -540,14 +571,19 @@ async function askChat(
       a = allowEnd && isFarewell(rest, lang) ? a : rest;
     }
 
+    const repeated = attempt < 2 && repeatsOwn(a, avoid);
     const bad =
       !a ||
       a === "..." ||
       isBadReply(raw) ||
       isBadReply(a) ||
-      similar(a, lastFriend) > 0.7;
+      similar(a, lastFriend) > 0.7 ||
+      repeated;
     if (!bad) return a;
 
+    if (repeated) {
+      hint = `\n\nYour last attempt reused your earlier wording. Use completely different words and a different opening.`;
+    }
     console.warn(`Balasan ditolak (percobaan ${attempt + 1}):`, a);
     await abortableSleep(500, signal);
   }
@@ -760,6 +796,10 @@ export class Message {
               );
               const allowEnd = slot >= minTurns;
 
+              const ownRecent = log
+                .filter((m) => m.who === me)
+                .slice(-4)
+                .map((m) => m.text);
               const answer = await askChat(
                 buildScene(log, me, target, lang, undefined, free),
                 target.text,
@@ -779,6 +819,7 @@ export class Message {
                 free ? null : target.who,
                 me,
                 chatId,
+                ownRecent,
                 startType,
               );
               if (stopped()) return;
