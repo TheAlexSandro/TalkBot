@@ -1,4 +1,5 @@
 import { envNum, fetchWithRetry } from "../Utils/Utils.js";
+import { onOllamaFailure, onOllamaSuccess } from "./Vm.js";
 
 type OllamaEndpoint = { name: string; url: string };
 
@@ -167,7 +168,14 @@ export async function askOllama(
         ],
       },
     });
-    const res = await fetchOllamaChat(body, signal);
+    let res: Response;
+    try {
+      res = await fetchOllamaChat(body, signal);
+    } catch (err) {
+      if (!signal.aborted) onOllamaFailure();
+      throw err;
+    }
+    onOllamaSuccess();
     const { text, stats: json } = await readOllamaStream(res);
 
     const ms = (ns: unknown) => Math.round(Number(ns ?? 0) / 1e6);

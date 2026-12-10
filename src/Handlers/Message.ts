@@ -23,7 +23,8 @@ import {
   EXAMPLES_A_D,
   EXAMPLES_E,
 } from "../Data/data.js";
-import { askGemini, geminiSession, clearGeminiSessions } from "./Gemini.js";
+import { geminiSession, clearGeminiSessions } from "./Gemini.js";
+import { askAi } from "./OtherAI.js";
 import { askOllama } from "./Ollama.js";
 import { envNum, abortableSleep } from "../Utils/Utils.js";
 
@@ -552,11 +553,12 @@ async function askChat(
         ? `${base}\n\n${endRule(l.name, urgent)}`
         : base;
     const temp = envNum("LLM_TEMP", 0.3) + attempt * 0.12;
-
     const raw = GEMINI_ROLES.has(me)
       ? tidy(
-          await askGemini(
+          await askAi(
             `${sys}\n\n${scene}`,
+            sys,
+            temp,
             geminiSession(chatId, me),
             signal,
             onStart,
