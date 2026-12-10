@@ -714,6 +714,13 @@ export class Message {
     };
 
     const stopped = () => ended || failed || sig.aborted;
+    const clearHistory = () => {
+      log.length = 0;
+      byId.clear();
+      owner.clear();
+      answered.clear();
+      clearGeminiSessions(chatId);
+    };
     const respond = async (me: Role, target: Msg, delay: number) => {
       const key = `${target.id}:${me}`;
       if (answered.has(key)) return;
@@ -799,7 +806,7 @@ export class Message {
                   BOT_NAME[me],
                   true,
                 );
-                clearGeminiSessions(chatId);
+                clearHistory();
                 return;
               }
 
@@ -892,9 +899,10 @@ export class Message {
 
     while (tasks.size) await Promise.allSettled([...tasks]);
 
-    if (signal.aborted) return "stopped";
-    if (failed) return "failed";
-    if (ended) return "ended";
+    if (signal.aborted || failed || ended) {
+      clearHistory();
+      return signal.aborted ? "stopped" : failed ? "failed" : "ended";
+    }
 
     const lastRole: Role = log[log.length - 1]?.who ?? "a";
     const lang = Message.getLang(chatId);
@@ -907,7 +915,7 @@ export class Message {
       BOT_NAME[lastRole],
       true,
     );
-    clearGeminiSessions(chatId);
+    clearHistory();
     return "max";
   }
 }
