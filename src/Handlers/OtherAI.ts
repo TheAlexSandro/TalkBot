@@ -108,36 +108,30 @@ export async function askAi(
   };
 
   for (let round = 1; ; round++) {
-    for (const fb of FALLBACKS) {
+    for (const ai of FALLBACKS) {
       if (signal.aborted) throw new Error("aborted");
-
-      try {
-        return await askGemini(
-          `${system}\n\n${scene}`,
-          sessionId,
-          signal,
-          start,
-        );
-      } catch (err) {
-        if (signal.aborted) throw err;
-        console.warn(`[AI] gemini gagal, coba ${fb.name}: ${String(err)}`);
-      }
-
       try {
         start();
         const text = await askOther(
-          fb.path,
+          ai.path,
           scene,
           system,
           temperature,
           signal,
         );
-        console.log(`[AI] berhasil lewat ${fb.name} (ronde ${round})`);
+        console.log(`[AI] berhasil lewat ${ai.name} (ronde ${round})`);
         return text;
       } catch (err) {
         if (signal.aborted) throw err;
-        console.warn(`[AI] ${fb.name} gagal: ${String(err)}`);
+        console.warn(`[AI] ${ai.name} gagal: ${String(err)}`);
       }
+    }
+
+    try {
+      return await askGemini(`${system}\n\n${scene}`, sessionId, signal, start);
+    } catch (err) {
+      if (signal.aborted) throw err;
+      console.warn(`[AI] gemini gagal: ${String(err)}`);
     }
 
     const wait = Math.min(30_000, 2_000 * round);
