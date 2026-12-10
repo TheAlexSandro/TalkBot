@@ -1,6 +1,7 @@
 import { askGemini } from "./Gemini.js";
 
 const BASE_URL = String(process.env["OTHER_AI_API"]);
+const MAX_PROMPT = 3998;
 
 const FALLBACKS = [
   { name: "deepseek", path: "deepseekr1" },
@@ -50,6 +51,12 @@ const extractText = (json: unknown): string => {
   return text;
 };
 
+const fitTail = (s: string, max = MAX_PROMPT) =>
+  s.length <= max ? s : s.slice(s.length - max);
+
+const fitSystem = (s: string, max = MAX_PROMPT) =>
+  s.length <= max ? s : s.slice(0, max - 800) + "\n...\n" + s.slice(-700);
+
 async function askOther(
   path: string,
   prompt: string,
@@ -61,8 +68,8 @@ async function askOther(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      prompt,
-      system,
+      prompt: fitTail(prompt),
+      system: fitSystem(system),
       temperature: String(temperature),
     }),
     signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
@@ -86,7 +93,7 @@ async function askOther(
 }
 
 export async function askAi(
-  prompt: string,
+  scene: string,
   system: string,
   temperature: number,
   sessionId: string,
@@ -105,7 +112,12 @@ export async function askAi(
       if (signal.aborted) throw new Error("aborted");
 
       try {
-        return await askGemini(prompt, sessionId, signal, start);
+        return await askGemini(
+          `${system}\n\n${scene}`,
+          sessionId,
+          signal,
+          start,
+        );
       } catch (err) {
         if (signal.aborted) throw err;
         console.warn(`[AI] gemini gagal, coba ${fb.name}: ${String(err)}`);
@@ -115,7 +127,7 @@ export async function askAi(
         start();
         const text = await askOther(
           fb.path,
-          prompt,
+          scene,
           system,
           temperature,
           signal,

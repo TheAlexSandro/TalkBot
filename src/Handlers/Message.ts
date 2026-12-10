@@ -556,7 +556,7 @@ async function askChat(
     const raw = GEMINI_ROLES.has(me)
       ? tidy(
           await askAi(
-            `${sys}\n\n${scene}`,
+            scene,
             sys,
             temp,
             geminiSession(chatId, me),
