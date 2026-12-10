@@ -31,6 +31,11 @@ for (const b of bots) {
   b.use(async (ctx, next) => {
     if (isAdmin(ctx)) return next();
   });
+
+  b.use(async (ctx, next) => {
+    if (ctx.chat?.type === "private" && ctx.message?.text?.startsWith("/start"))
+      return next();
+  });
 }
 
 type Slots = Record<Role, Context | null>;
@@ -124,6 +129,17 @@ const allBots = [
   { name: "gerald", bot: bot4 },
   { name: "sona", bot: bot5 },
 ];
+
+for (const { bot } of allBots) {
+  bot
+    .chatType("private")
+    .command("start", (ctx) =>
+      ctx.reply(
+        `Sorry, I'm not a real bot, they just made me for backward compatibility. I can't really answer any questions.`,
+        { parse_mode: "HTML" },
+      ),
+    );
+}
 
 bot1.command("cek", async (ctx) => {
   const chatId = ctx.chat.id;
