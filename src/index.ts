@@ -27,14 +27,24 @@ if (ADMINS.size === 0) {
 }
 
 const isAdmin = (ctx: Context) => !!ctx.from && ADMINS.has(ctx.from.id);
-for (const b of bots) {
-  b.use(async (ctx, next) => {
-    if (isAdmin(ctx)) return next();
-  });
+const defMsg = `Sorry, I'm not a real bot, they just made me for backward compatibility. I can't really answer any questions.`;
 
-  b.use(async (ctx, next) => {
-    if (ctx.chat?.type === "private" && ctx.message?.text?.startsWith("/start"))
-      return next();
+const allBots = [
+  { name: "claude", bot: bot1 },
+  { name: "musang", bot: bot2 },
+  { name: "gajah", bot: bot3 },
+  { name: "gerald", bot: bot4 },
+  { name: "sona", bot: bot5 },
+];
+
+for (const { bot } of allBots) {
+  bot.use(async (ctx, next) => {
+    if (ctx.chat?.type === "private") {
+      if (ctx.message) await ctx.reply(defMsg).catch(() => {});
+      return;
+    }
+    if (!isAdmin(ctx)) return;
+    return next();
   });
 }
 
@@ -42,6 +52,7 @@ type Slots = Record<Role, Context | null>;
 const pending = new Map<string, Slots>();
 
 function register(role: Role, ctx: Context) {
+  if (ctx.message?.chat.type === "private") return;
   ctx.deleteMessage().catch(() => {});
   if (!ctx.chat || !ctx.message) return;
   const key = `${ctx.chat.id}:${ctx.message.message_id}`;
@@ -121,25 +132,6 @@ bot1.command("slang", async (ctx) => {
     parse_mode: "HTML",
   });
 });
-
-const allBots = [
-  { name: "claude", bot: bot1 },
-  { name: "musang", bot: bot2 },
-  { name: "gajah", bot: bot3 },
-  { name: "gerald", bot: bot4 },
-  { name: "sona", bot: bot5 },
-];
-
-for (const { bot } of allBots) {
-  bot
-    .chatType("private")
-    .command("start", (ctx) =>
-      ctx.reply(
-        `Sorry, I'm not a real bot, they just made me for backward compatibility. I can't really answer any questions.`,
-        { parse_mode: "HTML" },
-      ),
-    );
-}
 
 bot1.command("cek", async (ctx) => {
   const chatId = ctx.chat.id;
