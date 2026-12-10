@@ -45,6 +45,38 @@ const getOllamaEndpoints = (): OllamaEndpoint[] => {
 const endpointDownUntil = new Map<string, number>();
 const COOLDOWN_MS = 60_000;
 
+async function readOllamaStream(
+  res: Response,
+): Promise<{ text: string; stats: any }> {
+  if (!res.body) throw new Error("respons Ollama tanpa body");
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let text = "";
+  let stats: any = {};
+
+  const handle = (line: string) => {
+    if (!line.trim()) return;
+    const j = JSON.parse(line);
+    if (j.error) throw new Error(`Ollama: ${j.error}`);
+    text += j.message?.content ?? "";
+    if (j.done) stats = j;
+  };
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      handle(buf.slice(0, nl));
+      buf = buf.slice(nl + 1);
+    }
+  }
+  handle(buf);
+  return { text, stats };
+}
+
 async function fetchOllamaChat(
   body: string,
   signal: AbortSignal,
@@ -109,7 +141,7 @@ export async function askOllama(
     const numThread = envNum("LLM_NUM_THREAD", 0);
     const body = JSON.stringify({
       model: process.env["OLLAMA_MODEL"],
-      stream: false,
+      stream: true,
       think: false,
       keep_alive: "30m",
       messages: [{ role: "system", content: system }, ...messages],
@@ -133,7 +165,7 @@ export async function askOllama(
       },
     });
     const res = await fetchOllamaChat(body, signal);
-    const json: any = await res.json();
+    const { text, stats: json } = await readOllamaStream(res);
 
     const ms = (ns: unknown) => Math.round(Number(ns ?? 0) / 1e6);
     const genTok = Number(json?.eval_count ?? 0);
@@ -143,7 +175,7 @@ export async function askOllama(
         `prompt=${json?.prompt_eval_count ?? "?"}tok/${ms(json?.prompt_eval_duration)}ms ` +
         `gen=${genTok}tok/${genMs}ms (${genMs ? ((genTok / genMs) * 1000).toFixed(1) : "?"} tok/s)`,
     );
-    return String(json?.message?.content ?? "");
+    return text;
   } finally {
     releaseLlm();
   }
