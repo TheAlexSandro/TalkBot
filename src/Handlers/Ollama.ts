@@ -104,7 +104,10 @@ async function fetchOllamaChat(
           url: new URL("/api/chat", ep.url),
           init: {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${process.env["OLLAMA_API_KEY"]}`,
+            },
             body,
           },
         }),
