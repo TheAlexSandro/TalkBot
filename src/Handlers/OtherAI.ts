@@ -110,6 +110,19 @@ export async function askAi(
   for (let round = 1; ; round++) {
     for (const ai of FALLBACKS) {
       if (signal.aborted) throw new Error("aborted");
+
+      try {
+        return await askGemini(
+          `${system}\n\n${scene}`,
+          sessionId,
+          signal,
+          start,
+        );
+      } catch (err) {
+        if (signal.aborted) throw err;
+        console.warn(`[AI] gemini gagal, coba ${ai.name}: ${String(err)}`);
+      }
+
       try {
         start();
         const text = await askOther(
@@ -125,13 +138,6 @@ export async function askAi(
         if (signal.aborted) throw err;
         console.warn(`[AI] ${ai.name} gagal: ${String(err)}`);
       }
-    }
-
-    try {
-      return await askGemini(`${system}\n\n${scene}`, sessionId, signal, start);
-    } catch (err) {
-      if (signal.aborted) throw err;
-      console.warn(`[AI] gemini gagal: ${String(err)}`);
     }
 
     const wait = Math.min(30_000, 2_000 * round);
